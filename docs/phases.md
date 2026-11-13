@@ -4,29 +4,29 @@
 ---
 
 ## Phase 1 : Préparation de l'Infrastructure K8s
-**Objectif :** Avoir un cluster Kubernetes local fonctionnel sur Linux Mint, prêt à recevoir des bases de données.
+**Objectif :** Avoir un cluster Kubernetes local fonctionnel, prêt à recevoir des bases de données. Le poste actuel utilise Windows avec Kubernetes activé dans Docker Desktop.
 **Tâches :**
-1. Installer Docker et `k3d` (ou Minikube) sur Linux Mint.
-2. Créer un cluster local avec suffisamment de ressources allouées.
-3. Créer un *Namespace* dédié (ex: `wikistream-ns`).
+1. [x] Utiliser le cluster Docker Desktop actif (`docker-desktop`, nœud `Ready`).
+2. [x] Allouer environ 7,5 Gio de mémoire Kubernetes sur le PC 16 Go.
+3. [x] Créer le *Namespace* dédié `wikistream-ns`.
 
 ---
 
 ## Phase 2 : Déploiement du Cluster NoSQL et Kafka
 **Objectif :** Déployer les bases de données (StatefulSets) et le broker de messages.
 **Tâches :**
-1. Déployer Apache Kafka (via Helm Chart de Bitnami).
-2. Déployer Apache Cassandra (3 nœuds, configuration des variables `MAX_HEAP_SIZE="1G"`).
-3. Déployer Elasticsearch et Kibana (configuration `ES_JAVA_OPTS="-Xms1536m -Xmx1536m"`).
+1. [x] Déployer Kafka en KRaft à un seul broker pour tenir dans le budget mémoire local.
+2. [x] Déployer Apache Cassandra en StatefulSet de 3 pods, avec `MAX_HEAP_SIZE="384M"`.
+3. [x] Déployer Elasticsearch en StatefulSet de 3 pods avec `ES_JAVA_OPTS="-Xms384m -Xmx384m"`, et Kibana.
 
 ---
 
 ## Phase 3 : Modélisation NoSQL et Script d'Ingestion (Kafka Producer)
 **Objectif :** Créer les tables/index et commencer à capter la donnée.
 **Tâches :**
-1. Rédiger le script CQL pour Cassandra (Création du Keyspace et de la table `wikimedia_events`).
-2. Configurer l'index Elasticsearch (Mapping pour les champs textuels et `geo_point` pour la latitude/longitude).
-3. Coder un script Python (`producer.py`) qui se connecte à l'API EventStreams et envoie les JSON dans le topic Kafka.
+1. [x] Créer le Keyspace et la table Cassandra `wikimedia_events` (RF=3).
+2. [x] Appliquer le mapping Elasticsearch avec un champ `geo_point` optionnel.
+3. [x] Coder et démarrer `producer.py` pour envoyer les événements EventStreams au topic Kafka.
 
 ---
 

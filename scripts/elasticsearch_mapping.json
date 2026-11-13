@@ -1,0 +1,27 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0
+  },
+  "mappings": {
+    "properties": {
+      "id": { "type": "keyword" },
+      "wiki": { "type": "keyword" },
+      "title": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 512 } } },
+      "user": { "type": "keyword" },
+      "bot": { "type": "boolean" },
+      "timestamp": { "type": "date", "format": "strict_date_optional_time||epoch_millis" },
+      "server_url": { "type": "keyword", "ignore_above": 2048 },
+      "comment": { "type": "text" },
+      "type": { "type": "keyword" },
+      "namespace": { "type": "integer" },
+      "length": {
+        "properties": {
+          "old": { "type": "long" },
+          "new": { "type": "long" }
+        }
+      },
+      "geo": { "type": "geo_point" }
+    }
+  }
+}

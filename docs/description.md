@@ -22,19 +22,19 @@ Le projet consiste à concevoir et orchestrer une plateforme d'observabilité en
 L'ensemble de l'infrastructure est défini par le code (IaC avec Helm/Kustomize) et orchestré sur **Kubernetes (K8s)**.
 
 ### 4.1. Spécifications Matérielles et Allocation (Environnement Local)
-Le cluster est dimensionné pour fonctionner sur une machine physique robuste tournant sous **Linux Mint** (CPU : AMD Ryzen 5, RAM : 48 Go DDR5, Stockage : 1.5 To NVMe).
-Pour garantir la stabilité, la mémoire (JVM Heap) est strictement limitée via les manifestes K8s :
-* **Kubernetes (k3d/Minikube) :** ~4 Go
-* **Cassandra (3 Pods StatefulSet) :** ~6 Go total (Limité à 1Go de Heap par Pod)
-* **Elasticsearch (3 Pods : 1 Master, 2 Data) :** ~7.5 Go total (Limité à 1.5Go de Heap par Pod)
-* **Kafka + Zookeeper (2 Pods) :** ~2 Go total
-* **Spark (3 Pods : 1 Master, 2 Workers) :** ~5 Go total
-* **Kibana (1 Pod) :** ~1 Go
-* **Total Estimé :** 14 Pods critiques consommant environ **26 à 28 Go de RAM**, laissant ~20 Go libres pour l'OS et l'IDE.
+Le poste disponible dispose de **16 Go de RAM**. Docker Desktop expose un cluster Kubernetes local à un seul nœud avec environ **7,5 Gio de mémoire allocatable**. Les manifests de démonstration sont donc réglés ainsi :
+* **Cassandra (3 pods StatefulSet) :** heap de 384 Mio par pod, demande de 512 Mio et limite de 1 Gio par pod.
+* **Elasticsearch (3 pods StatefulSet) :** heap de 384 Mio par pod, demande de 768 Mio et limite de 1 Gio par pod.
+* **Kafka (1 pod KRaft) :** broker unique, heap de 256 Mio et limite de 512 Mio; aucun pod ZooKeeper.
+* **Kibana (1 pod) :** demande de 256 Mio et limite de 768 Mio.
+* **Spark :** non déployé dans les phases 1–3; il faudra réduire ou réallouer les ressources avant d'ajouter les workers Spark sur ce cluster.
+
+Ce profil à mémoire réduite convient à une démonstration et à un débit modeste. Les trois pods Cassandra et Elasticsearch partagent le même nœud physique : cela montre l'auto-rétablissement des pods, mais ne fournit pas de tolérance à la panne du nœud.
 
 ### 4.2. Résilience et Élasticité
-* **Tolérance aux pannes :** Utilisation de *Pod Anti-Affinity* et d'un Replication Factor de 3 pour Cassandra et Elastic.
-* **Auto-scaling :** Le Horizontal Pod Autoscaler (HPA) adaptera le nombre de Workers Spark en cas de pic d'éditions sur Wikipédia.
+* **Réplication :** Cassandra utilise un replication factor de 3; Elasticsearch fonctionne avec trois nœuds.
+* **Limite du cluster local :** les pods partagent un seul nœud et aucun anti-affinity ne peut les répartir sur plusieurs machines; une panne de nœud arrête toute la plateforme.
+* **Auto-scaling Spark :** à configurer lors de la phase 4, après ajustement du budget mémoire disponible.
 
 ## 5. Objectifs Techniques Validés
 * **Théorème CAP :** Démonstration des compromis (Cassandra pour AP, Elasticsearch pour CP).
