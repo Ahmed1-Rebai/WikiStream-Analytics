@@ -1,0 +1,19 @@
+# Local cluster state (k3s datastore, container images, persistent volumes)
+/.state/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local overrides and secrets
+.env
+*.local
