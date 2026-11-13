@@ -1,0 +1,25 @@
+# Layer 2 — data model: Kafka topics, Cassandra schema, Elasticsearch
+# template and retention. Apply with `make bootstrap` once the stores are up.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wikistream-ns
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: wikistream
+      app.kubernetes.io/component: bootstrap
+    includeTemplates: true
+resources:
+  - jobs.yaml
+configMapGenerator:
+  - name: kafka-bootstrap
+    files:
+      - kafka/create-topics.sh
+  - name: cassandra-schema
+    files:
+      - cassandra/schema.cql
+      - cassandra/apply-schema.sh
+  - name: elasticsearch-setup
+    files:
+      - elasticsearch/setup.sh
+      - elasticsearch/index-template.json
+      - elasticsearch/retention-policy.json

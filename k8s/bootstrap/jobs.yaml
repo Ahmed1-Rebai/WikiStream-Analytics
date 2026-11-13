@@ -1,0 +1,100 @@
+# One-shot jobs that turn the empty stores into the WikiStream data model.
+# Each job waits for its store and is idempotent.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+  labels:
+    app.kubernetes.io/name: kafka-topics
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka-topics
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-topics
+          image: apache/kafka:3.9.1
+          command: ["/bin/sh", "/bootstrap/create-topics.sh"]
+          env:
+            - name: KAFKA_HEAP_OPTS
+              value: -Xmx128m
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+      volumes:
+        - name: bootstrap
+          configMap:
+            name: kafka-bootstrap
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cassandra-schema
+  labels:
+    app.kubernetes.io/name: cassandra-schema
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cassandra-schema
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: apply-schema
+          image: cassandra:5.0.5
+          command: ["/bin/sh", "/schema/apply-schema.sh"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: schema
+              mountPath: /schema
+      volumes:
+        - name: schema
+          configMap:
+            name: cassandra-schema
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: elasticsearch-setup
+  labels:
+    app.kubernetes.io/name: elasticsearch-setup
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: elasticsearch-setup
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: setup
+          image: curlimages/curl:8.11.1
+          command: ["/bin/sh", "/setup/setup.sh"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+      volumes:
+        - name: setup
+          configMap:
+            name: elasticsearch-setup
