@@ -16,10 +16,19 @@ export WIKISTREAM_STATE_DIR ?= $(CURDIR)/.state
 # Always address the cluster explicitly: never act on whatever context
 # happens to be current in the user's kubeconfig.
 KUBECTL := kubectl --context k3d-$(CLUSTER)
+KNS     := $(KUBECTL) --namespace $(NAMESPACE)
+
+# The image version is set once, in the pipeline kustomization.
+VERSION        := $(shell awk '$$1 == "newTag:" {print $$2; exit}' k8s/pipeline/kustomization.yaml)
+PRODUCER_IMAGE := wikistream/producer:$(VERSION)
+SPARK_IMAGE    := wikistream/spark:$(VERSION)
 
 NODES := server-0 agent-0 agent-1 agent-2
 
 ##@ General
+
+.PHONY: up
+up: cluster-up preload stores bootstrap images pipeline status ## Build everything, from nothing to a running pipeline
 
 .PHONY: help
 help: ## Show this help
@@ -68,3 +77,56 @@ cluster-down: ## Delete the cluster and all of its state (destructive)
 		rmdir "$(WIKISTREAM_STATE_DIR)" 2>/dev/null || true; \
 	fi
 	@echo "Cluster '$(CLUSTER)' and its state are gone."
+
+##@ Platform (stores -> data model -> pipeline)
+
+.PHONY: preload
+preload: ## Pull upstream images once on the host and load them into every node
+	@images="$$(kubectl kustomize k8s/stores | awk '$$1 == "image:" {print $$2}' | sort -u)"; \
+	for image in $$images; do \
+		docker image inspect "$$image" >/dev/null 2>&1 || docker pull "$$image"; \
+	done; \
+	k3d image import $$images --cluster $(CLUSTER)
+
+.PHONY: stores
+stores: ## Deploy Kafka, Cassandra, Elasticsearch and Kibana, then wait for them
+	$(KUBECTL) apply -k k8s/stores
+	$(KNS) rollout status statefulset/kafka --timeout=30m
+	$(KNS) rollout status statefulset/cassandra --timeout=30m
+	$(KNS) rollout status statefulset/elasticsearch --timeout=30m
+	$(KNS) rollout status deployment/kibana --timeout=30m
+
+.PHONY: bootstrap
+bootstrap: ## Create the Kafka topic, the Cassandra schema and the Elasticsearch template
+	@# Jobs are immutable: replace the previous run instead of patching it.
+	$(KNS) delete job --selector app.kubernetes.io/component=bootstrap --ignore-not-found
+	$(KUBECTL) apply -k k8s/bootstrap
+	$(KNS) wait job --selector app.kubernetes.io/component=bootstrap --for=condition=complete --timeout=10m
+
+.PHONY: images
+images: ## Build the producer and Spark images and load them into the cluster
+	docker build --tag $(PRODUCER_IMAGE) apps/producer
+	docker build --target runtime --tag $(SPARK_IMAGE) apps/spark
+	k3d image import $(PRODUCER_IMAGE) $(SPARK_IMAGE) --cluster $(CLUSTER)
+
+.PHONY: pipeline
+pipeline: ## Deploy the producer and the Spark streaming job, then wait for them
+	$(KUBECTL) apply -k k8s/pipeline
+	$(KNS) rollout status deployment/producer --timeout=5m
+	$(KNS) rollout status statefulset/spark-driver --timeout=10m
+
+.PHONY: pipeline-restart
+pipeline-restart: ## Restart the pipeline (e.g. after `make images` rebuilt the same version)
+	$(KNS) rollout restart deployment/producer statefulset/spark-driver
+	$(KNS) rollout status deployment/producer --timeout=5m
+	$(KNS) rollout status statefulset/spark-driver --timeout=10m
+
+##@ Operate
+
+.PHONY: status
+status: ## Show the pods and where they run
+	@$(KNS) get pods -o wide
+
+.PHONY: test
+test: ## Run the Spark job's unit tests (inside the Spark image)
+	docker build --target test --tag wikistream/spark-test:$(VERSION) apps/spark
