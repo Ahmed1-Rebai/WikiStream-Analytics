@@ -1,0 +1,6 @@
+**
+!jars.sha256
+!main.py
+!wikistream/**
+!tests/**
+**/__pycache__
