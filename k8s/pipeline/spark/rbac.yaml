@@ -1,0 +1,28 @@
+# Spark on Kubernetes: the driver asks the API server for its executors, so it
+# needs to manage pods (and the ConfigMaps/PVCs Spark attaches to them) in its
+# own namespace — and nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spark-driver
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spark-driver
+rules:
+  - apiGroups: [""]
+    resources: [pods, configmaps, persistentvolumeclaims, services]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spark-driver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: spark-driver
+subjects:
+  - kind: ServiceAccount
+    name: spark-driver

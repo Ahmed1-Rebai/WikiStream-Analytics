@@ -1,0 +1,148 @@
+# Stable DNS name for the driver; executors connect back to it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-driver
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: spark-driver
+  ports:
+    - name: driver
+      port: 7078
+    - name: block-manager
+      port: 7079
+---
+# Spark UI, published on the host as http://localhost:4040.
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-ui
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: spark-driver
+  ports:
+    - name: ui
+      port: 4040
+      targetPort: ui
+      nodePort: 30404
+---
+# A StatefulSet of one: at most one driver ever runs (two would process every
+# event twice), with a stable name and its own checkpoint volume.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: spark-driver
+  labels:
+    app.kubernetes.io/name: spark-driver
+    app.kubernetes.io/component: stream-processing
+spec:
+  serviceName: spark-driver
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: spark-driver
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: spark-driver
+        app.kubernetes.io/component: stream-processing
+    spec:
+      serviceAccountName: spark-driver
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: wikistream.io/tier
+                    operator: In
+                    values: [platform]
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        fsGroup: 185
+      containers:
+        - name: driver
+          image: wikistream/spark
+          imagePullPolicy: IfNotPresent
+          command: ["/opt/spark/bin/spark-submit"]
+          args:
+            - --properties-file
+            - /opt/wikistream/conf/spark-defaults.conf
+            - --conf
+            - spark.kubernetes.container.image=$(SPARK_EXECUTOR_IMAGE)
+            - /opt/wikistream/main.py
+          env:
+            # Filled in by Kustomize with this container's own image.
+            - name: SPARK_EXECUTOR_IMAGE
+              value: wikistream/spark
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            - name: KAFKA_TOPIC
+              value: wikimedia-recentchange
+            - name: CASSANDRA_KEYSPACE
+              value: wikistream
+            - name: ELASTICSEARCH_NODES
+              value: elasticsearch
+            - name: ELASTICSEARCH_EXCLUDE_MINOR
+              value: "true"
+            - name: GEO_ENABLED
+              value: "true"
+            # Wikimedia grants 10 API requests per minute to clients that do
+            # not identify themselves, 200 to those whose User-Agent carries a
+            # contact (URL or e-mail). To geolocate more articles, put your
+            # contact in the User-Agent and raise the budget (e.g. 150).
+            - name: WIKIMEDIA_USER_AGENT
+              value: WikiStreamAnalytics/1.0 (educational project)
+            - name: GEO_REQUESTS_PER_MINUTE
+              value: "8"
+            - name: CHECKPOINT_ROOT
+              value: /var/lib/wikistream/checkpoints
+          ports:
+            - name: ui
+              containerPort: 4040
+            - name: driver
+              containerPort: 7078
+            - name: block-manager
+              containerPort: 7079
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+          # The UI answers once the SparkContext is up.
+          readinessProbe:
+            httpGet:
+              path: /api/v1/applications
+              port: ui
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            tcpSocket:
+              port: ui
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            failureThreshold: 4
+          volumeMounts:
+            - name: config
+              mountPath: /opt/wikistream/conf
+            - name: checkpoints
+              mountPath: /var/lib/wikistream/checkpoints
+      volumes:
+        - name: config
+          configMap:
+            name: spark-config
+  volumeClaimTemplates:
+    # Kafka offsets of both queries: what lets a restarted driver resume
+    # exactly where the previous one stopped.
+    - metadata:
+        name: checkpoints
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi
