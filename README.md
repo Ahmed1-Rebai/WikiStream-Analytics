@@ -8,6 +8,7 @@ path from Wikimedia's live event stream to two NoSQL stores chosen for what
 each does best, and a real-time dashboard on top.
 
 ![WikiStream dashboard](docs/images/dashboard-overview.jpg)
+![Map of the edited articles and word cloud](docs/images/dashboard-map.jpg)
 
 > This is the **`linux` branch**: the full-size platform, whose cluster is
 > itself created from code. The [`windows`](../../tree/windows) branch holds
