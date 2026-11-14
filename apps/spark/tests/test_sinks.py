@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from wikistream.sinks import CASSANDRA_TABLES, search_documents
+from wikistream.sinks import CASSANDRA_TABLES, hold_until, search_documents
 
 EVENT_COLUMNS = (
     "event_id string, event_time timestamp, event_hour timestamp, event_day date, "
@@ -53,3 +53,20 @@ def test_search_document_carries_a_geo_point_only_when_located(spark):
     assert located.event_day == "2026-11-13"
     assert (located.length.old, located.length.new, located.revision.new) == (100, 160, 11)
     assert located.pipeline_lag_seconds is not None
+
+
+def test_micro_batch_is_held_until_the_store_is_available():
+    answers = iter([False, False, True])
+    naps = []
+
+    waited = hold_until(lambda: next(answers), "Elasticsearch", sleep=naps.append)
+
+    assert len(naps) == 2
+    assert waited == sum(naps)
+
+
+def test_available_store_is_not_waited_for():
+    naps = []
+
+    assert hold_until(lambda: True, "Elasticsearch", sleep=naps.append) == 0
+    assert naps == []

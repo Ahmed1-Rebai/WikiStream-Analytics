@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import time
 from typing import Callable
+from urllib.request import urlopen
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -84,6 +85,49 @@ def cassandra_writer(settings: Settings) -> BatchWriter:
 
 # --- Elasticsearch ----------------------------------------------------------
 
+AVAILABILITY_CHECK_SECONDS = 5
+
+
+def elasticsearch_accepts_writes(nodes: str) -> bool:
+    """True when the cluster has an elected master (any colour).
+
+    Without a quorum of master nodes Elasticsearch refuses writes (it is a CP
+    system); the health API then answers 503, or nothing at all.
+    """
+    host = nodes.split(",")[0].strip()
+    try:
+        with urlopen(  # noqa: S310 (cluster-internal URL from configuration)
+            f"http://{host}:9200/_cluster/health?timeout=2s&master_timeout=2s", timeout=4
+        ) as response:
+            return response.status == 200
+    except (OSError, ValueError):
+        return False
+
+
+def hold_until(
+    is_available: Callable[[], bool],
+    what: str,
+    sleep: Callable[[float], None] = time.sleep,
+) -> float:
+    """Block until `is_available()`; return the seconds spent waiting.
+
+    Used as a circuit breaker in front of a sink. Writing to an unavailable
+    store would make every task hang on connection timeouts and take the
+    executors away from the other query; holding the micro-batch on the
+    driver costs nothing, and the batch goes through unchanged once the
+    store is back.
+    """
+    waited = 0.0
+    while not is_available():
+        if waited == 0:
+            LOG.warning("%s is unavailable; holding the micro-batch until it is back", what)
+        sleep(AVAILABILITY_CHECK_SECONDS)
+        waited += AVAILABILITY_CHECK_SECONDS
+    if waited:
+        LOG.warning("%s is back after about %.0f s; resuming", what, waited)
+    return waited
+
+
 def search_documents(events: DataFrame) -> DataFrame:
     """Shape enriched events (with latitude/longitude) as search documents."""
     has_location = F.col("latitude").isNotNull() & F.col("longitude").isNotNull()
@@ -122,6 +166,9 @@ def elasticsearch_writer(settings: Settings) -> BatchWriter:
         "es.write.operation": "index",
         "es.batch.write.retry.count": "6",
         "es.batch.write.retry.wait": "10s",
+        # Fail fast if the cluster disappears in the middle of a batch.
+        "es.http.timeout": "20s",
+        "es.http.retries": "1",
     }
 
     resolver = (
@@ -135,6 +182,9 @@ def elasticsearch_writer(settings: Settings) -> BatchWriter:
     )
 
     def write(batch: DataFrame, batch_id: int) -> None:
+        hold_until(
+            lambda: elasticsearch_accepts_writes(settings.elasticsearch_nodes), "Elasticsearch"
+        )
         started = time.monotonic()
         # The search index is the analytical view: minor edits (typo fixes,
         # formatting) are noise there. The Cassandra ledger keeps them all.
