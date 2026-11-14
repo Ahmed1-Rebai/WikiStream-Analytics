@@ -114,7 +114,7 @@ spec:
               cpu: 500m
               memory: 1536Mi
             limits:
-              memory: 2Gi
+              memory: 2560Mi
           # Ready as soon as this node has joined a cluster with an elected
           # master — deliberately independent of the cluster colour, so one
           # failed node never takes its healthy peers out of the Service.

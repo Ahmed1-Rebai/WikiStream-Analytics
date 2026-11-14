@@ -108,11 +108,13 @@ spec:
             - name: block-manager
               containerPort: 7079
           resources:
+            # 1 GiB of JVM heap plus metaspace, direct buffers and the Python
+            # driver process: about 2 GiB resident in steady state.
             requests:
               cpu: 500m
-              memory: 1Gi
+              memory: 1536Mi
             limits:
-              memory: 2Gi
+              memory: 3Gi
           # The UI answers once the SparkContext is up.
           readinessProbe:
             httpGet:
