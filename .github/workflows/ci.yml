@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [linux]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    name: Kubernetes manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render every Kustomize layer
+        run: |
+          for layer in stores bootstrap pipeline; do
+            echo "::group::k8s/$layer"
+            kubectl kustomize "k8s/$layer"
+            echo "::endgroup::"
+          done > /dev/null
+
+  scripts:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        run: |
+          shellcheck --external-sources \
+            scripts/*.sh infra/preflight.sh \
+            k8s/bootstrap/*/*.sh k8s/stores/kafka/config/*.sh
+
+  python:
+    name: Python lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: check apps
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: format --check apps
+
+  spark-tests:
+    name: Spark job unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image up to its test stage
+        run: docker build --target test apps/spark
