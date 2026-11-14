@@ -17,3 +17,10 @@ __pycache__/
 # Local overrides and secrets
 .env
 *.local
+
+# Office lock files
+.~lock.*#
+
+# Presentation deck and video: kept local until reviewed
+/docs/presentation/
+/video/
