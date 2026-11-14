@@ -8,7 +8,11 @@ from wikistream.transforms import enrich, parse_events
 
 def recent_change(**overrides):
     event = {
-        "meta": {"id": "e8b7511c-a801-4d54-ba9f-6aba38d5ae28", "dt": "2026-11-13T22:42:14.126Z", "domain": "en.wikipedia.org"},
+        "meta": {
+            "id": "e8b7511c-a801-4d54-ba9f-6aba38d5ae28",
+            "dt": "2026-11-13T22:42:14.126Z",
+            "domain": "en.wikipedia.org",
+        },
         "type": "edit",
         "namespace": 0,
         "title": "Tunis",
@@ -49,7 +53,9 @@ def test_unusable_records_are_dropped(spark):
     rows = process(
         spark,
         b"{not json",
-        recent_change(meta={"id": None, "dt": "2026-11-13T22:42:14Z", "domain": "en.wikipedia.org"}),
+        recent_change(
+            meta={"id": None, "dt": "2026-11-13T22:42:14Z", "domain": "en.wikipedia.org"}
+        ),
         recent_change(meta={"id": "canary-1", "dt": "2026-11-13T22:42:14Z", "domain": "canary"}),
         recent_change(wiki=None),
         recent_change(),

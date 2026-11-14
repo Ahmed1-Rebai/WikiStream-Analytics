@@ -1,0 +1,13 @@
+# Lint and format settings for the Python code under apps/.
+target-version = "py310"   # the Spark image ships Python 3.10
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[lint.isort]
+known-first-party = ["wikistream"]
+
+[lint.per-file-ignores]
+# Test data reads better on one line.
+"apps/spark/tests/*" = ["E501"]

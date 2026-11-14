@@ -32,9 +32,7 @@ LOG = logging.getLogger("wikistream.producer")
 STREAM_URL = os.getenv(
     "WIKIMEDIA_STREAM_URL", "https://stream.wikimedia.org/v2/stream/recentchange"
 )
-USER_AGENT = os.getenv(
-    "WIKIMEDIA_USER_AGENT", "WikiStreamAnalytics/1.0 (educational project)"
-)
+USER_AGENT = os.getenv("WIKIMEDIA_USER_AGENT", "WikiStreamAnalytics/1.0 (educational project)")
 BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
 TOPIC = os.getenv("KAFKA_TOPIC", "wikimedia-recentchange")
 HEARTBEAT_FILE = Path(os.getenv("HEARTBEAT_FILE", "/tmp/producer.heartbeat"))
@@ -70,9 +68,7 @@ def newest_event_timestamp() -> str | None:
 
         last_records = []
         for partition in topic.partitions:
-            low, high = consumer.get_watermark_offsets(
-                TopicPartition(TOPIC, partition), timeout=30
-            )
+            low, high = consumer.get_watermark_offsets(TopicPartition(TOPIC, partition), timeout=30)
             if high > low:
                 last_records.append(TopicPartition(TOPIC, partition, high - 1))
         if not last_records:
@@ -147,9 +143,7 @@ class Bridge:
                 time.sleep(RECONNECT_DELAY_SECONDS)
 
         remaining = self._producer.flush(30)
-        LOG.info(
-            "Stopped: %d delivered, %d still queued", self._delivered, remaining
-        )
+        LOG.info("Stopped: %d delivered, %d still queued", self._delivered, remaining)
 
     def _stream(self, since: str | None) -> None:
         headers = {"User-Agent": USER_AGENT, "Accept": "text/event-stream"}

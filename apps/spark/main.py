@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.streaming import StreamingQuery
@@ -82,7 +82,7 @@ def supervise(spark: SparkSession, starters: dict[str, Callable[[], StreamingQue
             LOG.error("Query %s terminated (%s); restarting it from its checkpoint", name, reason)
             try:
                 queries[name] = starters[name]()
-            except Exception:  # noqa: BLE001 — e.g. context shutting down; re-evaluated next loop
+            except Exception:  # e.g. the context is shutting down; re-evaluated next loop
                 LOG.exception("Could not restart query %s", name)
 
 

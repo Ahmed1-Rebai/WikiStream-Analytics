@@ -36,15 +36,11 @@ EVENT_SCHEMA = T.StructType(
         T.StructField("patrolled", T.BooleanType()),
         T.StructField(
             "length",
-            T.StructType(
-                [T.StructField("old", T.LongType()), T.StructField("new", T.LongType())]
-            ),
+            T.StructType([T.StructField("old", T.LongType()), T.StructField("new", T.LongType())]),
         ),
         T.StructField(
             "revision",
-            T.StructType(
-                [T.StructField("old", T.LongType()), T.StructField("new", T.LongType())]
-            ),
+            T.StructType([T.StructField("old", T.LongType()), T.StructField("new", T.LongType())]),
         ),
         T.StructField("server_name", T.StringType()),
         T.StructField("wiki", T.StringType()),

@@ -25,7 +25,9 @@ class RecordingApi:
 
 
 def resolver(api, requests_per_minute=10, clock=None):
-    return geo.CoordinateResolver("agent", requests_per_minute, fetch=api, clock=clock or FakeClock())
+    return geo.CoordinateResolver(
+        "agent", requests_per_minute, fetch=api, clock=clock or FakeClock()
+    )
 
 
 def test_parse_coordinates_keeps_valid_earth_coordinates():
@@ -34,7 +36,10 @@ def test_parse_coordinates_keeps_valid_earth_coordinates():
             "normalized": [{"from": "tunis", "to": "Tunis"}],
             "pages": [
                 {"title": "Tunis", "coordinates": [{"lat": 36.8, "lon": 10.18, "globe": "earth"}]},
-                {"title": "Olympus Mons", "coordinates": [{"lat": 18.65, "lon": 226.2, "globe": "mars"}]},
+                {
+                    "title": "Olympus Mons",
+                    "coordinates": [{"lat": 18.65, "lon": 226.2, "globe": "mars"}],
+                },
                 {"title": "Broken", "coordinates": [{"lat": 123.0, "lon": 10.0}]},
                 {"title": "Philosophy"},
             ],
@@ -52,13 +57,20 @@ def test_requests_are_only_sent_to_allow_listed_hosts():
 def test_titles_are_batched_per_wiki_and_results_cached():
     api = RecordingApi({"Tunis": (36.8, 10.18)})
     resolve = resolver(api).resolve
-    pages = [("fr.wikipedia.org", "Tunis"), ("fr.wikipedia.org", "Philosophie"), ("en.wikipedia.org", "Tunis")]
+    pages = [
+        ("fr.wikipedia.org", "Tunis"),
+        ("fr.wikipedia.org", "Philosophie"),
+        ("en.wikipedia.org", "Tunis"),
+    ]
 
     assert sorted(resolve(pages)) == [
         ("en.wikipedia.org", "Tunis", 36.8, 10.18),
         ("fr.wikipedia.org", "Tunis", 36.8, 10.18),
     ]
-    assert api.calls == [("fr.wikipedia.org", ["Tunis", "Philosophie"]), ("en.wikipedia.org", ["Tunis"])]
+    assert api.calls == [
+        ("fr.wikipedia.org", ["Tunis", "Philosophie"]),
+        ("en.wikipedia.org", ["Tunis"]),
+    ]
 
     # Second pass: hits and "no coordinates" are both served from the cache.
     assert len(resolve(pages)) == 2

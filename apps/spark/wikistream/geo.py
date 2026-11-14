@@ -21,7 +21,7 @@ import logging
 import re
 import time
 from collections import OrderedDict, defaultdict
-from typing import Callable, Iterable
+from collections.abc import Callable, Iterable
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -122,7 +122,7 @@ def fetch_coordinates(
         },
     )
     try:
-        with urlopen(request, timeout=timeout) as response:  # noqa: S310 (host is allow-listed)
+        with urlopen(request, timeout=timeout) as response:  # host is allow-listed above
             body = response.read()
             if response.headers.get("Content-Encoding") == "gzip":
                 body = gzip.decompress(body)

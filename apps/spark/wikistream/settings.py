@@ -34,7 +34,7 @@ class Settings:
     geo_timeout_seconds: float
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         return cls(
             kafka_bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),
             kafka_topic=os.getenv("KAFKA_TOPIC", "wikimedia-recentchange"),

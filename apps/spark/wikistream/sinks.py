@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Callable
+from collections.abc import Callable
 from urllib.request import urlopen
 
 from pyspark.sql import DataFrame
@@ -25,6 +25,7 @@ BatchWriter = Callable[[DataFrame, int], None]
 
 
 # --- Cassandra: one projection per query table (see schema.cql) -------------
+
 
 def ledger_rows(events: DataFrame) -> DataFrame:
     """Q1 — wikimedia_events: everything, by (wiki, hour)."""
@@ -96,7 +97,7 @@ def elasticsearch_accepts_writes(nodes: str) -> bool:
     """
     host = nodes.split(",")[0].strip()
     try:
-        with urlopen(  # noqa: S310 (cluster-internal URL from configuration)
+        with urlopen(  # cluster-internal URL, from configuration
             f"http://{host}:9200/_cluster/health?timeout=2s&master_timeout=2s", timeout=4
         ) as response:
             return response.status == 200
@@ -131,28 +132,26 @@ def hold_until(
 def search_documents(events: DataFrame) -> DataFrame:
     """Shape enriched events (with latitude/longitude) as search documents."""
     has_location = F.col("latitude").isNotNull() & F.col("longitude").isNotNull()
+    location = F.struct(F.col("latitude").alias("lat"), F.col("longitude").alias("lon"))
+    length = F.struct(F.col("length_old").alias("old"), F.col("length_new").alias("new"))
+    revision = F.struct(F.col("revision_old").alias("old"), F.col("revision_new").alias("new"))
     processed_at = F.current_timestamp()
+    # End-to-end latency: from the edit on Wikimedia to this micro-batch.
+    lag_seconds = (F.unix_millis(processed_at) - F.unix_millis("event_time")) / 1000.0
     return events.select(
         "event_id", "event_time",
         F.date_format("event_day", "yyyy-MM-dd").alias("event_day"),
         "event_type", "wiki", "server_name", "project", "language", "namespace",
-        "title", "title_url", "comment", "user", "user_kind", "bot", "minor",
-        "patrolled",
-        F.struct(F.col("length_old").alias("old"), F.col("length_new").alias("new")).alias("length"),
+        "title", "title_url", "comment", "user", "user_kind", "bot", "minor", "patrolled",
+        length.alias("length"),
         "length_delta",
-        F.struct(F.col("revision_old").alias("old"), F.col("revision_new").alias("new")).alias("revision"),
+        revision.alias("revision"),
         F.when(
             has_location,
-            F.struct(
-                F.struct(F.col("latitude").alias("lat"), F.col("longitude").alias("lon")).alias("location"),
-                F.lit("article").alias("source"),
-            ),
+            F.struct(location.alias("location"), F.lit("article").alias("source")),
         ).alias("geo"),
         processed_at.alias("processed_at"),
-        # End-to-end latency: from the edit on Wikimedia to this micro-batch.
-        ((F.unix_millis(processed_at) - F.unix_millis("event_time")) / 1000.0)
-        .cast("float")
-        .alias("pipeline_lag_seconds"),
+        lag_seconds.cast("float").alias("pipeline_lag_seconds"),
     )  # fmt: skip
 
 
@@ -192,9 +191,7 @@ def elasticsearch_writer(settings: Settings) -> BatchWriter:
         events.persist()
         try:
             documents = search_documents(
-                geo.attach_article_coordinates(
-                    events, resolver, settings.geo_max_titles_per_batch
-                )
+                geo.attach_article_coordinates(events, resolver, settings.geo_max_titles_per_batch)
             )
             (
                 documents.write.format("org.elasticsearch.spark.sql")

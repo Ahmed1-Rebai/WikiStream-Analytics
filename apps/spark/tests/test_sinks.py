@@ -11,10 +11,30 @@ EVENT_COLUMNS = (
 )
 
 EVENT = (
-    "id-1", datetime(2026, 11, 13, 22, 42, 14), datetime(2026, 11, 13, 22), date(2026, 11, 13),
-    "edit", "enwiki", "en.wikipedia.org", "wikipedia", "en", 0, "Tunis",
-    "https://en.wikipedia.org/wiki/Tunis", "copyedit", "Alice", "registered", False, False, None,
-    100, 160, 60, 10, 11, "{}",
+    "id-1",
+    datetime(2026, 11, 13, 22, 42, 14),
+    datetime(2026, 11, 13, 22),
+    date(2026, 11, 13),
+    "edit",
+    "enwiki",
+    "en.wikipedia.org",
+    "wikipedia",
+    "en",
+    0,
+    "Tunis",
+    "https://en.wikipedia.org/wiki/Tunis",
+    "copyedit",
+    "Alice",
+    "registered",
+    False,
+    False,
+    None,
+    100,
+    160,
+    60,
+    10,
+    11,
+    "{}",
 )
 
 
@@ -48,7 +68,11 @@ def test_search_document_carries_a_geo_point_only_when_located(spark):
 
     located, unlocated = search_documents(events).orderBy("event_id").collect()
 
-    assert (located.geo.location.lat, located.geo.location.lon, located.geo.source) == (36.8, 10.18, "article")
+    assert (located.geo.location.lat, located.geo.location.lon, located.geo.source) == (
+        36.8,
+        10.18,
+        "article",
+    )
     assert unlocated.geo is None
     assert located.event_day == "2026-11-13"
     assert (located.length.old, located.length.new, located.revision.new) == (100, 160, 11)
