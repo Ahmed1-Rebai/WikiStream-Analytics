@@ -82,7 +82,7 @@ cluster-down: ## Delete the cluster and all of its state (destructive)
 
 .PHONY: preload
 preload: ## Pull upstream images once on the host and load them into every node
-	@images="$$(kubectl kustomize k8s/stores | awk '$$1 == "image:" {print $$2}' | sort -u)"; \
+	@images="$$(for layer in stores bootstrap; do kubectl kustomize k8s/$$layer; done | awk '$$1 == "image:" {print $$2}' | sort -u)"; \
 	for image in $$images; do \
 		docker image inspect "$$image" >/dev/null 2>&1 || docker pull "$$image"; \
 	done; \
