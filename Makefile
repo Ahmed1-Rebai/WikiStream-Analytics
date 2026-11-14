@@ -97,7 +97,7 @@ stores: ## Deploy Kafka, Cassandra, Elasticsearch and Kibana, then wait for them
 	$(KNS) rollout status deployment/kibana --timeout=30m
 
 .PHONY: bootstrap
-bootstrap: ## Create the Kafka topic, the Cassandra schema and the Elasticsearch template
+bootstrap: ## Create the Kafka topic, Cassandra schema, Elasticsearch template and Kibana dashboard
 	@# Jobs are immutable: replace the previous run instead of patching it.
 	$(KNS) delete job --selector app.kubernetes.io/component=bootstrap --ignore-not-found
 	$(KUBECTL) apply -k k8s/bootstrap
@@ -126,6 +126,10 @@ pipeline-restart: ## Restart the pipeline (e.g. after `make images` rebuilt the 
 .PHONY: status
 status: ## Show the pods and where they run
 	@$(KNS) get pods -o wide
+
+.PHONY: dashboard-export
+dashboard-export: ## Save the dashboard edited in Kibana back into the repository
+	scripts/export-dashboard.sh
 
 .PHONY: test
 test: ## Run the Spark job's unit tests (inside the Spark image)

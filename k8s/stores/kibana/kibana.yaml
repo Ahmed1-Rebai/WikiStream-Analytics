@@ -56,6 +56,10 @@ spec:
               value: http://localhost:5601
             - name: TELEMETRY_OPTIN
               value: "false"
+            # Security is deliberately off (loopback-only teaching cluster,
+            # see elasticsearch.yaml): do not nag about it on every page.
+            - name: SECURITY_SHOWINSECURECLUSTERWARNING
+              value: "false"
             - name: NODE_OPTIONS
               value: --max-old-space-size=1024
           resources:

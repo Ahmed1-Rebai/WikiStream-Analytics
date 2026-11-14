@@ -98,3 +98,35 @@ spec:
         - name: setup
           configMap:
             name: elasticsearch-setup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kibana-dashboard
+  labels:
+    app.kubernetes.io/name: kibana-dashboard
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kibana-dashboard
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: import
+          image: curlimages/curl:8.11.1
+          command: ["/bin/sh", "/dashboard/import-dashboard.sh"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: dashboard
+              mountPath: /dashboard
+      volumes:
+        - name: dashboard
+          configMap:
+            name: kibana-dashboard
