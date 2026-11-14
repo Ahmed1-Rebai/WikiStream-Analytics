@@ -46,7 +46,7 @@ cassandra_age() {
 elasticsearch_age() {
   local newest
   newest="$(es_post 'wikimedia-events-*/_search?size=0' \
-    '{"aggs":{"newest":{"max":{"field":"event_time"}}}}' 2>/dev/null |
+    '{"aggs":{"newest":{"max":{"field":"event_time"}}}}' |
     grep -oE '"value_as_string" *: *"[^"]+"' | cut -d'"' -f4 || true)"
   [ -n "$newest" ] && age_of "$newest" || echo '?'
 }
@@ -94,13 +94,15 @@ inject() {
     elasticsearch) kns delete pod elasticsearch-1 --wait=false ;;
     spark)         kns delete pod spark-driver-0 --wait=false ;;
     producer)      kns delete pod --selector app.kubernetes.io/name=producer --wait=false ;;
-    zone)          docker stop "$ZONE_NODE" >/dev/null && echo "node ${ZONE_NODE} powered off" ;;
+    zone)          docker stop "$ZONE_NODE" >/dev/null && echo "node ${ZONE_NODE} powered off"
+                   EXCLUDE_NODE="$ZONE_NODE" ;;  # probe the survivors, not the dead node
   esac
 }
 
 heal() { # only the zone scenario needs a hand: Kubernetes heals the others
   if [ "$SCENARIO" = zone ]; then
     docker start "$ZONE_NODE" >/dev/null && echo "  node ${ZONE_NODE} powered on"
+    EXCLUDE_NODE=""
     kubectl --context "k3d-${CLUSTER}" wait node "$ZONE_NODE" --for=condition=Ready --timeout=180s >/dev/null
   fi
   # Deleted pods are recreated under the same name: wait for every workload.

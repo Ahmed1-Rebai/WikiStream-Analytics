@@ -3,15 +3,16 @@
 CLUSTER="${CLUSTER:-wikistream}"
 NAMESPACE="${NAMESPACE:-wikistream-ns}"
 TOPIC="${KAFKA_TOPIC:-wikimedia-recentchange}"
-ES_URL="${ES_URL:-http://localhost:9200}"
 
 kns() { kubectl --context "k3d-${CLUSTER}" --namespace "$NAMESPACE" "$@"; }
 
-# Name of one Ready pod of the given app (pod/<name>), empty if none.
+# Name of one Ready pod of the given app (pod/<name>), empty if none. Pods on
+# the node named by EXCLUDE_NODE are skipped: when a node has just been
+# powered off, Kubernetes still reports its pods as Ready for a while.
 ready_pod() {
   kns get pods --selector "app.kubernetes.io/name=$1" \
-    --output jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}{"pod/"}{.metadata.name}{"\n"}{end}' |
-    head -n 1
+    --output jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}{.spec.nodeName}{" pod/"}{.metadata.name}{"\n"}{end}' |
+    awk -v excluded="${EXCLUDE_NODE:-}" '$1 != excluded {print $2; exit}'
 }
 
 # Runs one CQL statement at LOCAL_QUORUM on a Ready Cassandra node and prints
@@ -36,11 +37,20 @@ kafka_cli() {
     --bootstrap-server localhost:9092 "$@" 2>/dev/null
 }
 
-es_get() { curl --silent --show-error --max-time 20 "$ES_URL/$1"; }
+# Elasticsearch REST calls, made from inside a Ready Elasticsearch pod.
+es_get() {
+  local pod
+  pod="$(ready_pod elasticsearch)"
+  [ -n "$pod" ] || return 1
+  kns exec "$pod" -- curl --silent --max-time 15 "http://localhost:9200/$1" 2>/dev/null
+}
 
 es_post() {
-  curl --silent --show-error --max-time 20 "$ES_URL/$1" \
-    --header 'Content-Type: application/json' --data "$2"
+  local pod
+  pod="$(ready_pod elasticsearch)"
+  [ -n "$pod" ] || return 1
+  kns exec "$pod" -- curl --silent --max-time 15 "http://localhost:9200/$1" \
+    --header 'Content-Type: application/json' --data "$2" 2>/dev/null
 }
 
 # Extracts the first integer value of a JSON key from stdin, e.g. `json_int count`.
