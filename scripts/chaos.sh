@@ -26,9 +26,9 @@ PROBE_WIKI="${PROBE_WIKI:-commonswiki}"   # busiest wiki: several events per sec
 
 # --- Freshness probes: age, in seconds, of the newest event in each sink. ---
 age_of() { # ISO-8601 or "YYYY-MM-DD HH:MM:SS.mmm+0000" timestamp -> seconds ago
-  local then
-  then="$(date -u -d "$1" +%s 2>/dev/null)" || { echo '?'; return; }
-  echo $(( $(date -u +%s) - then ))
+  local moment
+  moment="$(date -u -d "$1" +%s 2>/dev/null)" || { echo '?'; return; }
+  echo $(( $(date -u +%s) - moment ))
 }
 
 cassandra_age() {

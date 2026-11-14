@@ -1,7 +1,9 @@
+# shellcheck shell=bash
 # Shared helpers for the operational scripts. Source it, do not run it.
 
 CLUSTER="${CLUSTER:-wikistream}"
 NAMESPACE="${NAMESPACE:-wikistream-ns}"
+# shellcheck disable=SC2034  # read by the scripts that source this file
 TOPIC="${KAFKA_TOPIC:-wikimedia-recentchange}"
 
 kns() { kubectl --context "k3d-${CLUSTER}" --namespace "$NAMESPACE" "$@"; }
