@@ -10,9 +10,10 @@ each does best, and a real-time dashboard on top.
 ![WikiStream dashboard](docs/images/dashboard-overview.jpg)
 ![Map of the edited articles and word cloud](docs/images/dashboard-map.jpg)
 
-> This is the **`linux` branch**: the full-size platform, whose cluster is
-> itself created from code. The [`windows`](../../tree/windows) branch holds
-> the reduced profile for Docker Desktop on a 16 GB Windows PC.
+> This branch keeps the full project structure and pipeline, with a Windows
+> profile for Docker Desktop Kubernetes on a 16 GB PC. The profile uses the
+> same three-node Kafka, Cassandra and Elasticsearch services as Linux, with
+> smaller heaps and memory limits for a 7.5 GiB cluster allocation.
 
 ## Architecture
 
@@ -20,7 +21,7 @@ each does best, and a real-time dashboard on top.
 flowchart LR
     WM([Wikimedia<br/>EventStreams]) -- SSE --> P[Producer]
     P -- idempotent writes --> K[(Kafka<br/>3 brokers · KRaft)]
-    K --> S[Spark Structured Streaming<br/>driver + 1–3 executors]
+    K --> S[Spark Structured Streaming<br/>driver + 1 executor on Windows]
     S -- "query 1 · LOCAL_QUORUM" --> C[(Cassandra<br/>3 nodes · RF 3)]
     S -- "query 2 · id = event id" --> E[(Elasticsearch<br/>3 nodes)]
     API([MediaWiki API<br/>coordinates]) -. rate-limited .-> S
@@ -35,29 +36,38 @@ flowchart LR
 | Wide-column store | Apache Cassandra 5.0 | Immutable ledger, query-driven model, write-heavy (AP) |
 | Document store | Elasticsearch 8.15 | Full-text, aggregations and geo search, read-heavy (CP) |
 | Visualisation | Kibana 8.15 | Dashboard provisioned from Git |
-| Platform | k3d (k3s in Docker), Kustomize, Make | Everything declared as code, one command to build it |
+| Platform | Docker Desktop Kubernetes, Kustomize, PowerShell | Everything declared as code, one command to deploy it |
 
-The cluster has one control-plane node and three workers, **each worker
-standing for an availability zone**. Kafka, Cassandra and Elasticsearch run
-exactly one replica per zone and are rack-aware, so an entire zone can
-disappear without interrupting the stream or losing a single event.
+Docker Desktop runs the services on its local Kubernetes node. The Windows
+profile retains three replicas for Kafka, Cassandra and Elasticsearch, but
+does not assume multiple nodes or availability zones. This is a local learning
+setup; it does not provide host-level redundancy.
 
 Design and trade-offs (data model, exactly-once, CAP, resilience results) are
 detailed in [docs/architecture.md](docs/architecture.md).
 
 ## Quick start
 
-Requirements: Linux, Docker, [k3d](https://k3d.io) ≥ 5.7, `kubectl`, `make`,
-about 18 GB of free memory and 25 GB of disk.
+Requirements: Windows 10/11, Docker Desktop with Kubernetes enabled, `kubectl`,
+Python 3.10 or newer, and internet access. In Docker Desktop's Resources
+settings, assign about **7.5 GiB of memory** to Kubernetes. Keep Docker Desktop
+in Linux container mode and select the `docker-desktop` Kubernetes context.
 
-```bash
-make up
+```powershell
+cd path\to\WikiStream
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy-windows.ps1
 ```
 
-That single command checks the machine, creates the cluster from
-[infra/k3d/cluster.yaml](infra/k3d/cluster.yaml), deploys the stores, creates
-the data model, builds the two images and starts the pipeline. The first run
-downloads about 4 GB of images. Then open:
+The script deploys the services and data model, builds the producer and Spark
+images in Docker Desktop, and starts the complete streaming pipeline. The first
+run downloads several large images and may take a while. To open the interfaces,
+start each port-forward in its own PowerShell window:
+
+```powershell
+kubectl --context docker-desktop -n wikistream-ns port-forward svc/kibana 5601:5601
+kubectl --context docker-desktop -n wikistream-ns port-forward svc/elasticsearch 9200:9200
+kubectl --context docker-desktop -n wikistream-ns port-forward svc/spark-ui 4040:4040
+```
 
 | Interface | Address |
 |---|---|
@@ -65,53 +75,50 @@ downloads about 4 GB of images. Then open:
 | Spark UI (streaming queries, executors) | <http://localhost:4040> |
 | Elasticsearch API | <http://localhost:9200> |
 
-All ports are bound to the loopback interface only: the stack runs without
-authentication and must not be exposed to a network.
+The local services run without authentication. Keep the port-forwards bound to
+localhost and do not expose these services to a network.
 
-## What `make up` does
+## What the Windows deployment does
 
-| Step | Target | Result |
+| Step | Action | Result |
 |---|---|---|
-| 1 | `cluster-up` | 4-node k3d cluster, zones labelled, state kept under `.state/` |
-| 2 | `preload` | Upstream images pulled once on the host, loaded into every node |
-| 3 | `stores` | Kafka, Cassandra, Elasticsearch, Kibana ([k8s/stores](k8s/stores)) |
-| 4 | `bootstrap` | Topic, CQL schema, index template, dashboard ([k8s/bootstrap](k8s/bootstrap)) |
-| 5 | `images` | Producer and Spark images built and loaded into the cluster |
-| 6 | `pipeline` | Producer and Spark streaming job ([k8s/pipeline](k8s/pipeline)) |
+| 1 | `kubectl --context docker-desktop` | Uses the already-running Docker Desktop cluster |
+| 2 | Windows Kustomize overlay | Removes multi-node scheduling assumptions and applies lower memory settings ([k8s/overlays/windows](k8s/overlays/windows)) |
+| 3 | Bootstrap manifests | Creates Kafka topics, Cassandra schema, Elasticsearch templates and Kibana dashboard ([k8s/bootstrap](k8s/bootstrap)) |
+| 4 | Docker builds | Builds the producer and Spark images locally |
+| 5 | Pipeline manifests | Starts the producer and Spark streaming job ([k8s/pipeline](k8s/pipeline)) |
 
-Every step is idempotent and can be run on its own. `make help` lists all
-targets; the most useful ones day to day:
+The Linux `Makefile` and k3d cluster definition remain in the repository for
+the Linux profile. On Windows, use the PowerShell deployment script above.
 
-```bash
-make status          # pods and where they run
-make cluster-stop    # pause everything, keep all data
-make cluster-start   # resume
-make cluster-down    # delete the cluster and its data
-make test            # unit tests of the Spark job
+```powershell
+kubectl --context docker-desktop -n wikistream-ns get pods -o wide
+kubectl --context docker-desktop -n wikistream-ns get pvc
 ```
 
 ## See it work
 
-```bash
-# The raw log: one partition per group of wikis, three replicas each
-kubectl -n wikistream-ns exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh \
-  --bootstrap-server localhost:9092 --describe --topic wikimedia-recentchange
+```powershell
+# Check that all workloads are running
+kubectl --context docker-desktop -n wikistream-ns get pods
 
-# The ledger: the latest edits of English Wikipedia during the current hour
-kubectl -n wikistream-ns exec cassandra-0 -- cqlsh -e "
-  SELECT event_time, title, username, user_kind, length_delta
-  FROM wikistream.wikimedia_events
-  WHERE wiki = 'enwiki' AND event_hour = '$(date -u +%Y-%m-%dT%H):00:00Z' LIMIT 10;"
+# Confirm Kafka is receiving Wikimedia events
+kubectl --context docker-desktop -n wikistream-ns exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic wikimedia-recentchange
 
-# The search index: edits of the last minute located within 500 km of Paris
-curl -s localhost:9200/wikimedia-events-*/_search -H 'Content-Type: application/json' -d '{
-  "size": 5, "_source": ["title", "wiki", "user", "geo.location"],
-  "query": {"bool": {"filter": [
-    {"geo_distance": {"distance": "500km", "geo.location": {"lat": 48.85, "lon": 2.35}}}]}}}'
+# Read one recent event from Kafka
+kubectl --context docker-desktop -n wikistream-ns exec kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic wikimedia-recentchange --max-messages 1 --timeout-ms 10000
+
+# Inspect records for the current UTC hour in Cassandra
+$hour = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:00:00Z")
+kubectl --context docker-desktop -n wikistream-ns exec cassandra-0 -- cqlsh -e "SELECT event_time, title, username, user_kind, length_delta FROM wikistream.wikimedia_events WHERE wiki = 'enwiki' AND event_hour = '$hour' LIMIT 10;"
+
+# Search the index (requires the Elasticsearch port-forward above)
+curl.exe -s "http://localhost:9200/wikimedia-events-*/_search" -H "Content-Type: application/json" -d '{"size":5,"_source":["title","wiki","user","geo.location"],"query":{"bool":{"filter":[{"geo_distance":{"distance":"500km","geo.location":{"lat":48.85,"lon":2.35}}}]}}}'
 ```
 
 ## Prove it is robust
 
+The automated crash scenarios in this section use the Linux `Makefile` profile.
 Break the platform while the stream is flowing, and let the test show that
 it healed and that no event was lost or stored twice:
 

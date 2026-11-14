@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: elasticsearch
+spec:
+  template:
+    spec:
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: elasticsearch
+          env:
+            - name: node.attr.zone
+              value: local
+            - name: cluster.routing.allocation.awareness.attributes
+              value: zone
+            - name: ES_JAVA_OPTS
+              value: -Xms320m -Xmx320m
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 640Mi

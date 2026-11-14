@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cassandra
+spec:
+  template:
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: cassandra
+          env:
+            - name: MAX_HEAP_SIZE
+              value: 384M
+            - name: HEAP_NEWSIZE
+              value: 96M
+            - name: CASSANDRA_RACK
+              value: rack1
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              memory: 640Mi

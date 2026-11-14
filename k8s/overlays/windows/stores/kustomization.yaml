@@ -1,0 +1,54 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../stores
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: cassandra
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/nodeSelector
+      - op: remove
+        path: /spec/template/spec/topologySpreadConstraints
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: elasticsearch
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/nodeSelector
+      - op: remove
+        path: /spec/template/spec/topologySpreadConstraints
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: kafka
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/nodeSelector
+      - op: remove
+        path: /spec/template/spec/topologySpreadConstraints
+  - path: cassandra.yaml
+  - path: elasticsearch.yaml
+  - path: kafka.yaml
+  - path: kibana.yaml
+  - path: services.yaml
+  - target:
+      version: v1
+      kind: Service
+      name: elasticsearch
+    patch: |-
+      - op: remove
+        path: /spec/ports/0/nodePort
+  - target:
+      version: v1
+      kind: Service
+      name: kibana
+    patch: |-
+      - op: remove
+        path: /spec/ports/0/nodePort

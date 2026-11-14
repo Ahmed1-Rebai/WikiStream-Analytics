@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: spark-driver
+spec:
+  template:
+    spec:
+      containers:
+        - name: driver
+          args:
+            - --properties-file
+            - /opt/wikistream/conf/spark-defaults.conf
+            - --conf
+            - spark.kubernetes.container.image=$(SPARK_EXECUTOR_IMAGE)
+            - --conf
+            - spark.driver.memory=512m
+            - --conf
+            - spark.executor.memory=384m
+            - --conf
+            - spark.executor.memoryOverhead=256m
+            - --conf
+            - spark.executor.cores=1
+            - --conf
+            - spark.kubernetes.executor.request.cores=250m
+            - --conf
+            - spark.dynamicAllocation.enabled=false
+            - --conf
+            - spark.executor.instances=1
+            - /opt/wikistream/main.py
+          resources:
+            requests:
+              cpu: 300m
+              memory: 512Mi
+            limits:
+              memory: 768Mi
