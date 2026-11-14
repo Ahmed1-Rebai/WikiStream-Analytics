@@ -28,7 +28,7 @@ NODES := server-0 agent-0 agent-1 agent-2
 ##@ General
 
 .PHONY: up
-up: cluster-up preload stores bootstrap images pipeline status ## Build everything, from nothing to a running pipeline
+up: cluster-up preload stores bootstrap images pipeline status urls ## Build everything, from nothing to a running pipeline
 
 .PHONY: help
 help: ## Show this help
@@ -126,6 +126,20 @@ pipeline-restart: ## Restart the pipeline (e.g. after `make images` rebuilt the 
 .PHONY: status
 status: ## Show the pods and where they run
 	@$(KNS) get pods -o wide
+
+.PHONY: urls
+urls: ## Print the addresses of the user interfaces
+	@echo "Kibana dashboard   http://localhost:5601"
+	@echo "Spark UI           http://localhost:4040"
+	@echo "Elasticsearch      http://localhost:9200"
+
+.PHONY: reconcile
+reconcile: ## Audit one closed minute: Kafka vs Cassandra vs Elasticsearch (exactly-once)
+	scripts/reconcile.sh $(MINUTE)
+
+.PHONY: chaos
+chaos: ## Resilience test, e.g. `make chaos FAILURE=cassandra` (kafka, elasticsearch, spark, producer, zone)
+	scripts/chaos.sh $(FAILURE)
 
 .PHONY: dashboard-export
 dashboard-export: ## Save the dashboard edited in Kibana back into the repository
