@@ -1,0 +1,15 @@
+# Layer 1 — the stateful backbone: message broker, both NoSQL stores, Kibana.
+# Apply with `make stores` (kubectl apply -k k8s/stores).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wikistream-ns
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: wikistream
+    includeTemplates: true
+resources:
+  - ../namespace
+  - kafka
+  - cassandra
+  - elasticsearch
+  - kibana

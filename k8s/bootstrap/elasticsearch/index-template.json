@@ -1,0 +1,61 @@
+{
+  "index_patterns": ["wikimedia-events-*"],
+  "priority": 200,
+  "_meta": {
+    "description": "WikiStream recent-change events, one index per day"
+  },
+  "template": {
+    "settings": {
+      "number_of_shards": 3,
+      "number_of_replicas": 1,
+      "refresh_interval": "5s",
+      "index.lifecycle.name": "wikimedia-events-retention"
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "event_id": { "type": "keyword" },
+        "event_time": { "type": "date" },
+        "event_day": { "type": "date", "format": "strict_date" },
+        "event_type": { "type": "keyword" },
+        "wiki": { "type": "keyword" },
+        "server_name": { "type": "keyword" },
+        "project": { "type": "keyword" },
+        "language": { "type": "keyword" },
+        "namespace": { "type": "integer" },
+        "title": {
+          "type": "text",
+          "fields": { "keyword": { "type": "keyword", "ignore_above": 512 } }
+        },
+        "title_url": { "type": "keyword", "index": false, "doc_values": false },
+        "comment": { "type": "text" },
+        "user": { "type": "keyword" },
+        "user_kind": { "type": "keyword" },
+        "bot": { "type": "boolean" },
+        "minor": { "type": "boolean" },
+        "patrolled": { "type": "boolean" },
+        "length": {
+          "properties": {
+            "old": { "type": "long" },
+            "new": { "type": "long" }
+          }
+        },
+        "length_delta": { "type": "long" },
+        "revision": {
+          "properties": {
+            "old": { "type": "long" },
+            "new": { "type": "long" }
+          }
+        },
+        "geo": {
+          "properties": {
+            "location": { "type": "geo_point" },
+            "source": { "type": "keyword" }
+          }
+        },
+        "processed_at": { "type": "date" },
+        "pipeline_lag_seconds": { "type": "float" }
+      }
+    }
+  }
+}

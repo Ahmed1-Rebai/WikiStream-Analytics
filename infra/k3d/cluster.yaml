@@ -1,0 +1,90 @@
+# WikiStream — local Kubernetes cluster, defined as code.
+#
+# Topology: 1 control-plane node + 3 worker nodes, each worker standing for
+# one availability zone. The data stores (Kafka, Cassandra, Elasticsearch) run
+# one replica per zone, so losing a whole worker never breaks a quorum.
+#
+#   k3d-wikistream-server-0   tier=platform   control plane, Kibana, Spark driver
+#   k3d-wikistream-agent-0    tier=data       zone-a
+#   k3d-wikistream-agent-1    tier=data       zone-b
+#   k3d-wikistream-agent-2    tier=data       zone-c
+#
+# Create it with `make cluster-up` (never by hand): the Makefile exports
+# WIKISTREAM_STATE_DIR, which k3d expands below.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: wikistream
+
+servers: 1
+agents: 3
+image: rancher/k3s:v1.35.3-k3s1
+
+kubeAPI:
+  hostIP: 127.0.0.1
+  hostPort: "6550"
+
+# Host ports -> NodePorts. Bound to loopback only: the stack runs without
+# authentication and must never be reachable from the network.
+ports:
+  - port: 127.0.0.1:5601:30601 # Kibana
+    nodeFilters: [server:0:direct]
+  - port: 127.0.0.1:9200:30920 # Elasticsearch HTTP
+    nodeFilters: [server:0:direct]
+  - port: 127.0.0.1:4040:30404 # Spark driver UI
+    nodeFilters: [server:0:direct]
+
+# Every node keeps its state (k3s datastore, pulled images, persistent
+# volumes, kubelet pod data) in a dedicated host directory instead of an
+# anonymous Docker volume. The state is therefore explicit, survives
+# `make cluster-stop`, and can live on whichever disk has room.
+volumes:
+  - volume: ${WIKISTREAM_STATE_DIR}/server-0/k3s:/var/lib/rancher/k3s
+    nodeFilters: [server:0]
+  - volume: ${WIKISTREAM_STATE_DIR}/server-0/kubelet:/var/lib/kubelet
+    nodeFilters: [server:0]
+  - volume: ${WIKISTREAM_STATE_DIR}/agent-0/k3s:/var/lib/rancher/k3s
+    nodeFilters: [agent:0]
+  - volume: ${WIKISTREAM_STATE_DIR}/agent-0/kubelet:/var/lib/kubelet
+    nodeFilters: [agent:0]
+  - volume: ${WIKISTREAM_STATE_DIR}/agent-1/k3s:/var/lib/rancher/k3s
+    nodeFilters: [agent:1]
+  - volume: ${WIKISTREAM_STATE_DIR}/agent-1/kubelet:/var/lib/kubelet
+    nodeFilters: [agent:1]
+  - volume: ${WIKISTREAM_STATE_DIR}/agent-2/k3s:/var/lib/rancher/k3s
+    nodeFilters: [agent:2]
+  - volume: ${WIKISTREAM_STATE_DIR}/agent-2/kubelet:/var/lib/kubelet
+    nodeFilters: [agent:2]
+
+options:
+  k3d:
+    wait: true
+    timeout: 300s
+    # Single control plane: the API server is published directly, no proxy.
+    disableLoadbalancer: true
+  k3s:
+    extraArgs:
+      # No HTTP ingress is needed: the three UIs are published as NodePorts.
+      - arg: --disable=traefik
+        nodeFilters: [server:*]
+      # All nodes share the host's disks. Kubelet's default thresholds (10 %
+      # free) would evict the data stores on a busy workstation; only react
+      # when a disk is genuinely about to fill up.
+      - arg: --kubelet-arg=eviction-hard=imagefs.available<2%,nodefs.available<2%
+        nodeFilters: [all]
+      - arg: --kubelet-arg=eviction-minimum-reclaim=imagefs.available=1%,nodefs.available=1%
+        nodeFilters: [all]
+    nodeLabels:
+      - label: wikistream.io/tier=platform
+        nodeFilters: [server:0]
+      - label: wikistream.io/tier=data
+        nodeFilters: [agent:*]
+      - label: topology.kubernetes.io/zone=zone-a
+        nodeFilters: [agent:0]
+      - label: topology.kubernetes.io/zone=zone-b
+        nodeFilters: [agent:1]
+      - label: topology.kubernetes.io/zone=zone-c
+        nodeFilters: [agent:2]
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: true

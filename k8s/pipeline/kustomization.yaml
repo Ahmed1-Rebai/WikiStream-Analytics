@@ -1,0 +1,32 @@
+# Layer 3 — the data pipeline: EventStreams producer and Spark streaming job.
+# Apply with `make pipeline` once the data model is bootstrapped.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wikistream-ns
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: wikistream
+    includeTemplates: true
+resources:
+  - producer
+  - spark
+# Images are built by `make images` and loaded into the cluster nodes; this is
+# the single place where their version is set.
+images:
+  - name: wikistream/producer
+    newTag: 1.0.0
+  - name: wikistream/spark
+    newTag: 1.0.0
+# The Spark driver creates its executors itself: hand it the exact image it is
+# running, so driver and executors can never drift apart.
+replacements:
+  - source:
+      kind: StatefulSet
+      name: spark-driver
+      fieldPath: spec.template.spec.containers.[name=driver].image
+    targets:
+      - select:
+          kind: StatefulSet
+          name: spark-driver
+        fieldPaths:
+          - spec.template.spec.containers.[name=driver].env.[name=SPARK_EXECUTOR_IMAGE].value

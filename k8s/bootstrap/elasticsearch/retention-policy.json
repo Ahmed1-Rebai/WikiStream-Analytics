@@ -1,0 +1,18 @@
+{
+  "policy": {
+    "_meta": {
+      "description": "Delete daily event indices after 7 days, matching the Cassandra TTL"
+    },
+    "phases": {
+      "hot": {
+        "actions": {}
+      },
+      "delete": {
+        "min_age": "7d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}

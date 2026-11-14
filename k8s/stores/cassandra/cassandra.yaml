@@ -1,0 +1,124 @@
+# Headless: drivers discover every node through its own pod address, and the
+# nodes gossip with each other through stable DNS names.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cassandra
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: cassandra
+  ports:
+    - name: cql
+      port: 9042
+    - name: intra-node
+      port: 7000
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cassandra
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cassandra
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cassandra
+  labels:
+    app.kubernetes.io/name: cassandra
+    app.kubernetes.io/component: wide-column-store
+spec:
+  serviceName: cassandra
+  replicas: 3
+  # OrderedReady (the default) on purpose: nodes must join the ring one at a
+  # time so that token ranges are allocated consistently.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cassandra
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cassandra
+        app.kubernetes.io/component: wide-column-store
+    spec:
+      nodeSelector:
+        wikistream.io/tier: data
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: cassandra
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: cassandra
+          image: cassandra:5.0.5
+          ports:
+            - name: cql
+              containerPort: 9042
+            - name: intra-node
+              containerPort: 7000
+          env:
+            - name: CASSANDRA_CLUSTER_NAME
+              value: wikistream
+            - name: CASSANDRA_SEEDS
+              value: cassandra-0.cassandra.wikistream-ns.svc.cluster.local,cassandra-1.cassandra.wikistream-ns.svc.cluster.local
+            - name: CASSANDRA_NUM_TOKENS
+              value: "16"
+            # Rack-aware topology: the datacenter is fixed and the rack is the
+            # node's zone, so NetworkTopologyStrategy stores each of the three
+            # replicas in a different zone.
+            - name: CASSANDRA_ENDPOINT_SNITCH
+              value: GossipingPropertyFileSnitch
+            - name: CASSANDRA_DC
+              value: dc1
+            - name: CASSANDRA_RACK
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['topology.kubernetes.io/zone']
+            - name: MAX_HEAP_SIZE
+              value: 1G
+            - name: HEAP_NEWSIZE
+              value: 256M
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1536Mi
+            limits:
+              memory: 2560Mi
+          # CQL only opens once the node has joined the ring.
+          readinessProbe:
+            tcpSocket:
+              port: cql
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket:
+              port: intra-node
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            failureThreshold: 5
+          lifecycle:
+            preStop:
+              exec:
+                # Flush memtables and stop accepting writes before shutdown.
+                command: ["nodetool", "drain"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/cassandra
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 10Gi

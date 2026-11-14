@@ -1,207 +1,176 @@
-# WikiStream — run locally on Windows
+# WikiStream Analytics
 
-This guide explains how to start the WikiStream local demo on a Windows PC with Docker Desktop. It is written for a fresh setup, so a classmate can follow it without relying on your machine's settings.
+Every edit made to Wikipedia and its sister projects, anywhere in the world,
+captured, stored and visualised within about five seconds.
 
-## What this project runs
+WikiStream is a **Kappa architecture** running on Kubernetes: one streaming
+path from Wikimedia's live event stream to two NoSQL stores chosen for what
+each does best, and a real-time dashboard on top.
 
-The Kubernetes cluster runs one Kafka broker, a three-node Cassandra ring, a three-node Elasticsearch cluster, and Kibana. A Python program on your Windows machine reads Wikimedia's live recent-change stream and publishes events to Kafka.
+![WikiStream dashboard](docs/images/dashboard-overview.jpg)
+![Map of the edited articles and word cloud](docs/images/dashboard-map.jpg)
 
-This repository covers project phases 1–3. The Cassandra table and Elasticsearch index are created here, but they will not receive processed records until the Spark ingestion/sink work (phase 4) is added and run. Seeing new events in Kafka proves the producer path is working.
+> This is the **`linux` branch**: the full-size platform, whose cluster is
+> itself created from code. The [`windows`](../../tree/windows) branch holds
+> the reduced profile for Docker Desktop on a 16 GB Windows PC.
 
-This is a classroom development setup, not a production deployment: Kafka has one broker, its event data is temporary, and Elasticsearch security is disabled for local use. Do not expose these services to the public internet.
+## Architecture
 
-## Requirements
-
-Install these on the Windows computer:
-
-1. **Docker Desktop** with its Kubernetes feature enabled. Start Docker Desktop and wait until it says Kubernetes is running.
-2. **kubectl**, the Kubernetes command-line client. Docker Desktop commonly installs it; if PowerShell cannot find `kubectl`, install the Kubernetes CLI and reopen PowerShell.
-3. **Python 3.10 or newer**, with Python available as `py` in PowerShell.
-4. **Git** only if you are cloning the project from a Git repository. Otherwise, unzip/copy the complete `WikiStream` folder.
-5. Internet access to download container images and to read Wikimedia EventStreams.
-
-The manifests expect a Kubernetes default `StorageClass` so Kubernetes can create persistent disks for Cassandra and Elasticsearch. Docker Desktop normally provides one. The three Cassandra disks request 8 GiB each and the three Elasticsearch disks request 20 GiB each; these are maximum requested disk capacities, not RAM.
-
-## 1. Open the project folder and check Kubernetes
-
-Open PowerShell and change to the folder containing this README. For example:
-
-```powershell
-cd "C:\Users\User\Desktop\Projet No Sql\WikiStream"
+```mermaid
+flowchart LR
+    WM([Wikimedia<br/>EventStreams]) -- SSE --> P[Producer]
+    P -- idempotent writes --> K[(Kafka<br/>3 brokers · KRaft)]
+    K --> S[Spark Structured Streaming<br/>driver + 1–3 executors]
+    S -- "query 1 · LOCAL_QUORUM" --> C[(Cassandra<br/>3 nodes · RF 3)]
+    S -- "query 2 · id = event id" --> E[(Elasticsearch<br/>3 nodes)]
+    API([MediaWiki API<br/>coordinates]) -. rate-limited .-> S
+    E --> KB[Kibana<br/>dashboard]
 ```
 
-Check that the Docker Desktop cluster is selected and reachable:
+| Layer | Technology | Role |
+|---|---|---|
+| Ingestion | Python producer | Bridges the Wikimedia SSE stream to Kafka, byte for byte |
+| Log | Apache Kafka 3.9 (KRaft) | Replayable source of truth of the Kappa architecture |
+| Processing | Apache Spark 3.5 Structured Streaming | Parses, enriches, geolocates; two independent sinks |
+| Wide-column store | Apache Cassandra 5.0 | Immutable ledger, query-driven model, write-heavy (AP) |
+| Document store | Elasticsearch 8.15 | Full-text, aggregations and geo search, read-heavy (CP) |
+| Visualisation | Kibana 8.15 | Dashboard provisioned from Git |
+| Platform | k3d (k3s in Docker), Kustomize, Make | Everything declared as code, one command to build it |
 
-```powershell
-kubectl config current-context
-kubectl get nodes
-kubectl get storageclass
+The cluster has one control-plane node and three workers, **each worker
+standing for an availability zone**. Kafka, Cassandra and Elasticsearch run
+exactly one replica per zone and are rack-aware, so an entire zone can
+disappear without interrupting the stream or losing a single event.
+
+Design and trade-offs (data model, exactly-once, CAP, resilience results) are
+detailed in [docs/architecture.md](docs/architecture.md).
+
+## Quick start
+
+Requirements: Linux, Docker, [k3d](https://k3d.io) ≥ 5.7, `kubectl`, `make`,
+about 18 GB of free memory and 25 GB of disk.
+
+```bash
+make up
 ```
 
-With Docker Desktop, the context is usually `docker-desktop` and the node should show `Ready`. If another context is selected, choose Docker Desktop:
+That single command checks the machine, creates the cluster from
+[infra/k3d/cluster.yaml](infra/k3d/cluster.yaml), deploys the stores, creates
+the data model, builds the two images and starts the pipeline. The first run
+downloads about 4 GB of images. Then open:
 
-```powershell
-kubectl config use-context docker-desktop
+| Interface | Address |
+|---|---|
+| Kibana dashboard | <http://localhost:5601> |
+| Spark UI (streaming queries, executors) | <http://localhost:4040> |
+| Elasticsearch API | <http://localhost:9200> |
+
+All ports are bound to the loopback interface only: the stack runs without
+authentication and must not be exposed to a network.
+
+## What `make up` does
+
+| Step | Target | Result |
+|---|---|---|
+| 1 | `cluster-up` | 4-node k3d cluster, zones labelled, state kept under `.state/` |
+| 2 | `preload` | Upstream images pulled once on the host, loaded into every node |
+| 3 | `stores` | Kafka, Cassandra, Elasticsearch, Kibana ([k8s/stores](k8s/stores)) |
+| 4 | `bootstrap` | Topic, CQL schema, index template, dashboard ([k8s/bootstrap](k8s/bootstrap)) |
+| 5 | `images` | Producer and Spark images built and loaded into the cluster |
+| 6 | `pipeline` | Producer and Spark streaming job ([k8s/pipeline](k8s/pipeline)) |
+
+Every step is idempotent and can be run on its own. `make help` lists all
+targets; the most useful ones day to day:
+
+```bash
+make status          # pods and where they run
+make cluster-stop    # pause everything, keep all data
+make cluster-start   # resume
+make cluster-down    # delete the cluster and its data
+make test            # unit tests of the Spark job
 ```
 
-Use Docker Desktop's Kubernetes resource settings to allocate about **7.5 GiB of memory** to Kubernetes for this setup. This is sized for a 16 GB computer; close other memory-heavy applications if pods are repeatedly evicted or fail to start. The containers use reduced JVM heaps (384 MiB for each Cassandra and Elasticsearch node, 256 MiB for Kafka) and memory limits to keep the demo within that budget.
+## See it work
 
-## 2. Deploy the services
+```bash
+# The raw log: one partition per group of wikis, three replicas each
+kubectl -n wikistream-ns exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 --describe --topic wikimedia-recentchange
 
-Run the provided deployment script from the project folder:
+# The ledger: the latest edits of English Wikipedia during the current hour
+kubectl -n wikistream-ns exec cassandra-0 -- cqlsh -e "
+  SELECT event_time, title, username, user_kind, length_delta
+  FROM wikistream.wikimedia_events
+  WHERE wiki = 'enwiki' AND event_hour = '$(date -u +%Y-%m-%dT%H):00:00Z' LIMIT 10;"
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\k8s\deploy.ps1
+# The search index: edits of the last minute located within 500 km of Paris
+curl -s localhost:9200/wikimedia-events-*/_search -H 'Content-Type: application/json' -d '{
+  "size": 5, "_source": ["title", "wiki", "user", "geo.location"],
+  "query": {"bool": {"filter": [
+    {"geo_distance": {"distance": "500km", "geo.location": {"lat": 48.85, "lon": 2.35}}}]}}}'
 ```
 
-The first run downloads several large container images and can take a while. Wait until the script finishes. Then check that the pods are ready:
+## Prove it is robust
 
-```powershell
-kubectl get pods -n wikistream-ns
-kubectl get pvc -n wikistream-ns
+Break the platform while the stream is flowing, and let the test show that
+it healed and that no event was lost or stored twice:
+
+```bash
+make chaos FAILURE=cassandra      # kill a Cassandra node
+make chaos FAILURE=kafka          # kill a Kafka broker
+make chaos FAILURE=elasticsearch  # kill an Elasticsearch node
+make chaos FAILURE=spark          # kill the Spark driver
+make chaos FAILURE=producer       # kill the producer
+make chaos FAILURE=zone           # power off a whole worker node
 ```
 
-You should eventually see one ready Kafka pod, three ready Cassandra pods, three ready Elasticsearch pods, and one ready Kibana pod. The persistent volume claims should show `Bound`. Elasticsearch may need several minutes on the first start.
-
-If a pod is still starting, watch its status:
-
-```powershell
-kubectl get pods -n wikistream-ns --watch
-```
-
-Press `Ctrl+C` to stop watching; that does not stop the cluster.
-
-## 3. Create the Cassandra table (first run)
-
-Copy the schema file into the first Cassandra pod, then ask Cassandra to apply it:
-
-```powershell
-kubectl cp .\scripts\cassandra_schema.cql wikistream-ns/cassandra-0:/tmp/cassandra_schema.cql
-kubectl exec -n wikistream-ns cassandra-0 -- cqlsh -f /tmp/cassandra_schema.cql
-```
-
-The script creates the `wikistream` keyspace and events table with replication factor 3, matching the three Cassandra pods. It uses `IF NOT EXISTS`, so it is safe to reapply after a restart.
-
-## 4. Create the Elasticsearch index (first run)
-
-Open a **second PowerShell window**, change to the project folder there too, and keep this port-forward running:
-
-```powershell
-kubectl port-forward -n wikistream-ns svc/elasticsearch 9200:9200
-```
-
-In the original PowerShell window, create the index with the supplied mapping:
-
-```powershell
-curl.exe -X PUT http://localhost:9200/wikimedia_events -H "Content-Type: application/json" --data-binary "@scripts/elasticsearch_mapping.json"
-```
-
-The response should include `"acknowledged":true`. Keep the port-forward window open while using Elasticsearch. If the index already exists, Elasticsearch reports that the resource already exists; you can skip this first-run step when restarting a cluster with its existing disks.
-
-## 5. Start the Wikimedia-to-Kafka producer
-
-Open another PowerShell window in the project folder. Create a Python virtual environment and install the project's Python packages:
-
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r .\scripts\requirements.txt
-```
-
-In a separate PowerShell window, start the Kafka port-forward and leave it running:
-
-```powershell
-kubectl port-forward -n wikistream-ns svc/kafka 9094:9094
-```
-
-Back in the Python window, set the Kafka address and a descriptive Wikimedia user agent, then run the producer:
-
-```powershell
-$env:KAFKA_BOOTSTRAP_SERVERS = "localhost:9094"
-$env:WIKIMEDIA_USER_AGENT = "WikiStreamAnalytics/1.0 (educational project)"
-.\.venv\Scripts\python.exe .\scripts\producer.py
-```
-
-The producer stays active and prints/logs its connection and publishing activity. It needs internet access to Wikimedia. Leave both the producer and Kafka port-forward running. Press `Ctrl+C` in the producer window when you want to stop sending events.
-
-## 6. Check that events are flowing
-
-In another PowerShell window, check the Kafka topic:
-
-```powershell
-kubectl exec -n wikistream-ns kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic wikimedia-recentchange
-```
-
-Read one event from the topic (this consumes that event from this console reader):
-
-```powershell
-kubectl exec -n wikistream-ns kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic wikimedia-recentchange --max-messages 1 --timeout-ms 10000
-```
-
-The JSON output should contain a Wikimedia recent-change event. If it times out, check that the producer and Kafka port-forward windows are still running.
-
-Optional health checks:
-
-```powershell
-kubectl exec -n wikistream-ns cassandra-1 -- nodetool status
-```
-
-The three Cassandra nodes should have status `UN` (up/normal). With the Elasticsearch port-forward still running:
-
-```powershell
-curl.exe "http://localhost:9200/_cluster/health?pretty"
-```
-
-The cluster should report three nodes and eventually `green` health. Because phase 4 is not included in this local setup yet, the index may have zero documents even though Kafka is receiving events.
-
-## 7. Open Kibana (optional)
-
-Start another port-forward:
-
-```powershell
-kubectl port-forward -n wikistream-ns svc/kibana 5601:5601
-```
-
-Open [http://localhost:5601](http://localhost:5601) in your browser. Kibana is the browser interface for Elasticsearch. It may take a short time to become available after its pod starts.
-
-## Stop and restart
-
-To stop the demo for now:
-
-1. Press `Ctrl+C` in the producer window.
-2. Press `Ctrl+C` in each port-forward window.
-3. To stop the Kubernetes workloads and free their memory while keeping the cluster installed, run:
-
-```powershell
-kubectl scale statefulset --all --replicas=0 -n wikistream-ns
-kubectl scale deployment kibana --replicas=0 -n wikistream-ns
-```
-
-To start them again, run the deployment script from the project folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\k8s\deploy.ps1
-```
-
-Then start the Kafka and Elasticsearch port-forwards and the producer again as described above. Cassandra/Elasticsearch use persistent volumes, so their data normally remains when pods stop. Kafka stores its local log in temporary pod storage in this demo, so Kafka events can disappear if the Kafka pod is recreated. Stopping Docker Desktop stops the local cluster; start Docker Desktop again and wait for Kubernetes before using `kubectl`.
-
-## Troubleshooting
-
-- **`kubectl` cannot connect / no nodes:** Start Docker Desktop, enable Kubernetes, wait for it to finish starting, and select `docker-desktop` with `kubectl config use-context docker-desktop`.
-- **Pods show `Pending`:** Run `kubectl describe pod <pod-name> -n wikistream-ns` and `kubectl get pvc -n wikistream-ns`. A missing default StorageClass or insufficient local resources commonly prevents scheduling or disk binding.
-- **Pods show `ImagePullBackOff`:** Check internet access and Docker Desktop's status, then inspect details with `kubectl describe pod <pod-name> -n wikistream-ns`.
-- **Port-forward says the local port is already in use:** Stop the earlier port-forward with `Ctrl+C`, or use a different local port and update the corresponding URL/address.
-- **Producer cannot connect to Kafka:** Confirm the Kafka pod is ready and that `kubectl port-forward -n wikistream-ns svc/kafka 9094:9094` is still running. The producer uses `localhost:9094`; containers inside Kubernetes use `kafka.wikistream-ns.svc.cluster.local:9092`.
-- **Schema/mapping initialization fails:** Confirm all pods are ready. For Elasticsearch, check whether the `wikimedia_events` index already exists; it only needs creation once while its persistent disk is retained.
-
-## Project files
+Each run reports how fresh the data stayed in both sinks during the failure,
+waits for the platform to heal, then runs the **exactly-once audit**
+(`make reconcile`): for one closed minute it compares the events held by
+Kafka with the rows in Cassandra and the documents in Elasticsearch.
 
 ```text
-WikiStream/
-├── README.md
-├── docs/                 Project plan, phases, and architecture notes
-├── k8s/                  Kubernetes manifests and deployment script
-└── scripts/              Wikimedia producer, Cassandra schema, ES mapping
+Reconciliation for 2026-11-14T00:07 UTC
+wiki            records  distinct  cassandra   non-minor  elasticsearch   verdict
+commonswiki         540       540        540         534            534   exactly once
+wikidatawiki        359       359        359         359            359   exactly once
+enwiki              349       349        349         303            303   exactly once
 ```
 
-The design and phase details are in [docs/PLAN.md](docs/PLAN.md), [docs/phases.md](docs/phases.md), and [docs/description.md](docs/description.md).
+## Repository layout
+
+```text
+infra/            Cluster as code: k3d topology and preflight checks
+k8s/
+  namespace/      Namespace
+  stores/         Layer 1 — Kafka, Cassandra, Elasticsearch, Kibana
+  bootstrap/      Layer 2 — topic, CQL schema, index template, dashboard
+  pipeline/       Layer 3 — producer and Spark (driver, RBAC, configuration)
+apps/
+  producer/       Wikimedia EventStreams -> Kafka bridge
+  spark/          Structured Streaming job, its image and its unit tests
+scripts/          Chaos tests, exactly-once audit, dashboard export
+docs/             Specification, roadmap, architecture notes
+Makefile          The single entry point
+```
+
+## Configuration worth knowing
+
+- **Geolocation budget.** Wikimedia no longer publishes the IP address of
+  anonymous editors, so the map shows where the *edited articles* are, using
+  their coordinates from the MediaWiki API. That API grants 10 requests per
+  minute to clients that do not identify themselves and 200 to those whose
+  `User-Agent` carries a contact. To geolocate more edits, set
+  `WIKIMEDIA_USER_AGENT` (with your contact URL or e-mail) and
+  `GEO_REQUESTS_PER_MINUTE` in [k8s/pipeline/spark/driver.yaml](k8s/pipeline/spark/driver.yaml).
+- **Where the state lives.** `WIKISTREAM_STATE_DIR` (default `.state/`) holds
+  the nodes' images and volumes; point it at a disk with room, and less than
+  85 % full, before `make up`.
+- **Image versions.** Set once in [k8s/pipeline/kustomization.yaml](k8s/pipeline/kustomization.yaml).
+- **Dashboard.** Edit it in Kibana, then `make dashboard-export` and commit.
+
+## Documentation
+
+- [docs/description.md](docs/description.md) — specification (French)
+- [docs/phases.md](docs/phases.md) — roadmap and status (French)
+- [docs/architecture.md](docs/architecture.md) — design decisions and measured results (French)
