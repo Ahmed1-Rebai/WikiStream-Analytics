@@ -44,7 +44,7 @@ class Settings:
             cassandra_trigger=os.getenv("CASSANDRA_TRIGGER", "5 seconds"),
             elasticsearch_nodes=os.getenv("ELASTICSEARCH_NODES", "elasticsearch"),
             elasticsearch_index_prefix=os.getenv("ELASTICSEARCH_INDEX_PREFIX", "wikimedia-events"),
-            elasticsearch_trigger=os.getenv("ELASTICSEARCH_TRIGGER", "15 seconds"),
+            elasticsearch_trigger=os.getenv("ELASTICSEARCH_TRIGGER", "5 seconds"),
             elasticsearch_exclude_minor=_flag("ELASTICSEARCH_EXCLUDE_MINOR", "true"),
             geo_enabled=_flag("GEO_ENABLED", "true"),
             geo_max_titles_per_batch=int(os.getenv("GEO_MAX_TITLES_PER_BATCH", "400")),
