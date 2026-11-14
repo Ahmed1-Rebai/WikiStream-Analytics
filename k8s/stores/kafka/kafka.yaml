@@ -86,6 +86,10 @@ spec:
               value: qdFBei3ITgCVeHhUlhMkuQ
             - name: KAFKA_HEAP_OPTS
               value: -Xms768m -Xmx768m
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef:

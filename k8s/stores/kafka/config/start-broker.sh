@@ -3,7 +3,7 @@
 # storage directory on first boot, then starts the broker.
 set -eu
 
-ordinal="${HOSTNAME##*-}"
+ordinal="${POD_NAME##*-}"
 config=/tmp/server.properties
 
 cp /opt/wikistream/server.properties "$config"
@@ -11,7 +11,7 @@ cat >> "$config" <<PROPERTIES
 
 node.id=${ordinal}
 broker.rack=${ZONE}
-advertised.listeners=CLIENT://${HOSTNAME}.kafka-headless.${POD_NAMESPACE}.svc.cluster.local:9092
+advertised.listeners=CLIENT://${POD_NAME}.kafka-headless.${POD_NAMESPACE}.svc.cluster.local:9092
 PROPERTIES
 
 /opt/kafka/bin/kafka-storage.sh format --ignore-formatted \
