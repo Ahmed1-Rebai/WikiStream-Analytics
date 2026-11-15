@@ -25,7 +25,7 @@ $CassandraClaimName = & kubectl --context $Context -n $Namespace get statefulset
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the existing Cassandra StatefulSet.' }
 if ($CassandraClaimName -eq 'data') {
     Write-Host 'Retaining the earlier Cassandra disks and creating fresh disks for the current data model.'
-    Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'patch', 'statefulset/cassandra', '--type=merge', '-p', '{"spec":{"persistentVolumeClaimRetentionPolicy":{"whenDeleted":"Retain","whenScaled":"Retain"}}}')
+    Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'patch', 'statefulset/cassandra', '--type=merge', '--patch-file', 'scripts/cassandra-pvc-retention.json')
     Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'delete', 'statefulset/cassandra', '--wait=true')
 }
 
