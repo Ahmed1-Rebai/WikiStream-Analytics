@@ -12,7 +12,7 @@ spec:
         - name: kafka
           env:
             - name: KAFKA_HEAP_OPTS
-              value: -Xms128m -Xmx128m
+              value: -Xms192m -Xmx192m
             - name: ZONE
               value: local
           resources:
