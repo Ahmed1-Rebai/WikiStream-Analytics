@@ -56,6 +56,7 @@ Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'scale', 'deployment/kibana
 Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', 'deployment/kibana', '--timeout=15m')
 
 Write-Host 'Creating or updating the Kafka topics, data model, and dashboard...'
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'delete', 'job', '--selector', 'app.kubernetes.io/component=bootstrap', '--ignore-not-found')
 Invoke-Kubectl -KubectlArguments @('apply', '-k', 'k8s/bootstrap')
 Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'wait', 'job', '--selector', 'app.kubernetes.io/component=bootstrap', '--for=condition=complete', '--timeout=15m')
 
