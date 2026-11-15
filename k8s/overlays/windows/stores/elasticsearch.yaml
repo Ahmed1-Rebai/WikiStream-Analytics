@@ -18,10 +18,10 @@ spec:
             - name: cluster.routing.allocation.awareness.attributes
               value: zone
             - name: ES_JAVA_OPTS
-              value: -Xms320m -Xmx320m
+              value: -Xms256m -Xmx256m
           resources:
             requests:
               cpu: 250m
               memory: 512Mi
             limits:
-              memory: 640Mi
+              memory: 768Mi

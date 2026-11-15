@@ -38,6 +38,7 @@ patches:
   - path: kafka.yaml
   - path: kibana.yaml
   - path: services.yaml
+  - path: replicas.yaml
   - target:
       group: apps
       version: v1
@@ -45,10 +46,21 @@ patches:
       name: cassandra
     patch: |-
       - op: replace
-        path: /spec/template/spec/containers/0/env/2
+        path: /spec/template/spec/containers/0/env/8/valueFrom/fieldRef/fieldPath
+        value: metadata.name
+      - op: replace
+        path: /spec/volumeClaimTemplates
         value:
-          name: CASSANDRA_RACK
-          value: rack1
+          - metadata:
+              name: cassandra-data
+            spec:
+              accessModes: [ReadWriteOnce]
+              resources:
+                requests:
+                  storage: 10Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/volumeMounts/0/name
+        value: cassandra-data
   - target:
       group: apps
       version: v1

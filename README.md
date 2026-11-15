@@ -65,8 +65,9 @@ start each port-forward in its own PowerShell window:
 
 When moving from the earlier Windows setup, the script asks before replacing
 its incompatible Kafka StatefulSet. Confirming deletes that old Kafka pod and
-its temporary event log. Existing Cassandra disks are reused; the old
-Elasticsearch StatefulSet is scaled down and its disks are retained.
+its temporary event log. For Cassandra, the script retains the earlier disks
+and creates fresh disks for the current data model. The old Elasticsearch
+StatefulSet is scaled down and its disks are retained.
 
 ```powershell
 kubectl --context docker-desktop -n wikistream-ns port-forward svc/kibana 5601:5601

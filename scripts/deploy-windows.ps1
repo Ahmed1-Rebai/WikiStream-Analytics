@@ -21,6 +21,14 @@ if ($KafkaServiceName -and $KafkaServiceName -ne 'kafka-headless') {
     Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'delete', 'statefulset/kafka', '--wait=true')
 }
 
+$CassandraClaimName = & kubectl --context $Context -n $Namespace get statefulset/cassandra --ignore-not-found -o 'jsonpath={.spec.volumeClaimTemplates[0].metadata.name}'
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the existing Cassandra StatefulSet.' }
+if ($CassandraClaimName -eq 'data') {
+    Write-Host 'Retaining the earlier Cassandra disks and creating fresh disks for the current data model.'
+    Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'patch', 'statefulset/cassandra', '--type=merge', '-p', '{"spec":{"persistentVolumeClaimRetentionPolicy":{"whenDeleted":"Retain","whenScaled":"Retain"}}}')
+    Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'delete', 'statefulset/cassandra', '--wait=true')
+}
+
 $LegacyElasticsearch = & kubectl --context $Context -n $Namespace get statefulset/elasticsearch-nodes --ignore-not-found -o name
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the earlier Elasticsearch StatefulSet.' }
 if ($LegacyElasticsearch) {
@@ -30,9 +38,21 @@ if ($LegacyElasticsearch) {
 
 Write-Host 'Deploying the data services with the Windows resource profile...'
 Invoke-Kubectl -KubectlArguments @('apply', '-k', 'k8s/overlays/windows/stores')
-foreach ($StatefulSet in @('kafka', 'cassandra', 'elasticsearch')) {
-    Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', "statefulset/$StatefulSet", '--timeout=30m')
-}
+
+Write-Host 'Starting Kafka first...'
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'scale', 'statefulset/kafka', '--replicas=3')
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', 'statefulset/kafka', '--timeout=30m')
+
+Write-Host 'Starting Cassandra...'
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'scale', 'statefulset/cassandra', '--replicas=3')
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', 'statefulset/cassandra', '--timeout=30m')
+
+Write-Host 'Starting Elasticsearch...'
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'scale', 'statefulset/elasticsearch', '--replicas=3')
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', 'statefulset/elasticsearch', '--timeout=30m')
+
+Write-Host 'Starting Kibana...'
+Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'scale', 'deployment/kibana', '--replicas=1')
 Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', 'deployment/kibana', '--timeout=15m')
 
 Write-Host 'Creating or updating the Kafka topics, data model, and dashboard...'
