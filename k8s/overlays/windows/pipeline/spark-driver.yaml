@@ -15,9 +15,9 @@ spec:
             - --conf
             - spark.driver.memory=512m
             - --conf
-            - spark.executor.memory=384m
+            - spark.executor.memory=512m
             - --conf
-            - spark.executor.memoryOverhead=256m
+            - spark.executor.memoryOverhead=128m
             - --conf
             - spark.executor.cores=1
             - --conf
