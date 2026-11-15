@@ -96,6 +96,8 @@ localhost and do not expose these services to a network.
 
 The Linux `Makefile` and k3d cluster definition remain in the repository for
 the Linux profile. On Windows, use the PowerShell deployment script above.
+If the stores are already running and you only need to refresh bootstrap or the
+streaming pipeline, run the script with `-SkipStores` to leave them running.
 
 ```powershell
 kubectl --context docker-desktop -n wikistream-ns get pods -o wide

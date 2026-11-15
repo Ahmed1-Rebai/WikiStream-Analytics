@@ -1,3 +1,5 @@
+param([switch]$SkipStores)
+
 $ErrorActionPreference = 'Stop'
 $Context = 'docker-desktop'
 $Namespace = 'wikistream-ns'
@@ -11,6 +13,7 @@ function Invoke-Kubectl {
 Write-Host "Checking Docker Desktop Kubernetes context '$Context'..."
 Invoke-Kubectl -KubectlArguments @('get', 'nodes')
 
+if (-not $SkipStores) {
 Write-Host 'Checking for workloads from the earlier Windows setup...'
 $KafkaServiceName = & kubectl --context $Context -n $Namespace get statefulset/kafka --ignore-not-found -o 'jsonpath={.spec.serviceName}'
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the existing Kafka StatefulSet.' }
@@ -54,6 +57,9 @@ Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', 'state
 Write-Host 'Starting Kibana...'
 Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'scale', 'deployment/kibana', '--replicas=1')
 Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'rollout', 'status', 'deployment/kibana', '--timeout=15m')
+} else {
+    Write-Host 'Keeping the existing store workloads and continuing with bootstrap and the pipeline.'
+}
 
 Write-Host 'Creating or updating the Kafka topics, data model, and dashboard...'
 Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'delete', 'job', '--selector', 'app.kubernetes.io/component=bootstrap', '--ignore-not-found')
