@@ -1,4 +1,5 @@
 #!/bin/sh
+# Keep this file LF-only; Kustomize mounts it as a shell script in the container.
 # Derives the per-pod settings from the StatefulSet identity, formats the
 # storage directory on first boot, then starts the broker.
 set -eu
