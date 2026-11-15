@@ -1,6 +1,15 @@
 apiVersion: v1
 kind: Service
 metadata:
+  name: cassandra
+spec:
+  selector:
+    $patch: replace
+    app: cassandra
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: elasticsearch
 spec:
   type: ClusterIP

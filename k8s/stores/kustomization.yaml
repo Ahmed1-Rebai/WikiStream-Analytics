@@ -6,7 +6,7 @@ namespace: wikistream-ns
 labels:
   - pairs:
       app.kubernetes.io/part-of: wikistream
-    includeTemplates: true
+    includeTemplates: false
 resources:
   - ../namespace
   - kafka

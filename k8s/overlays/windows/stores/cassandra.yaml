@@ -3,7 +3,14 @@ kind: StatefulSet
 metadata:
   name: cassandra
 spec:
+  selector:
+    $patch: replace
+    matchLabels:
+      app: cassandra
   template:
+    metadata:
+      labels:
+        app: cassandra
     spec:
       terminationGracePeriodSeconds: 60
       containers:
@@ -21,3 +28,11 @@ spec:
               memory: 384Mi
             limits:
               memory: 640Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 8Gi

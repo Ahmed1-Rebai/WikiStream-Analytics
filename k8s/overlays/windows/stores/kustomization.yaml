@@ -39,6 +39,39 @@ patches:
   - path: kibana.yaml
   - path: services.yaml
   - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: cassandra
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2
+        value:
+          name: CASSANDRA_RACK
+          value: rack1
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: elasticsearch
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0
+        value:
+          name: node.attr.zone
+          value: local
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: kafka
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1
+        value:
+          name: ZONE
+          value: local
+  - target:
       version: v1
       kind: Service
       name: elasticsearch

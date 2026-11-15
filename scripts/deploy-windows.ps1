@@ -11,6 +11,23 @@ function Invoke-Kubectl {
 Write-Host "Checking Docker Desktop Kubernetes context '$Context'..."
 Invoke-Kubectl -KubectlArguments @('get', 'nodes')
 
+Write-Host 'Checking for workloads from the earlier Windows setup...'
+$KafkaServiceName = & kubectl --context $Context -n $Namespace get statefulset/kafka --ignore-not-found -o 'jsonpath={.spec.serviceName}'
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the existing Kafka StatefulSet.' }
+if ($KafkaServiceName -and $KafkaServiceName -ne 'kafka-headless') {
+    Write-Warning 'The existing Kafka StatefulSet uses an older, incompatible layout. Replacing it deletes its pod and any Kafka events stored there; the older setup used temporary pod storage.'
+    $ReplaceKafka = Read-Host 'Replace the old Kafka StatefulSet and continue? (y/N)'
+    if ($ReplaceKafka -notmatch '^(y|yes)$') { throw 'Deployment stopped. The existing Kafka StatefulSet was left unchanged.' }
+    Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'delete', 'statefulset/kafka', '--wait=true')
+}
+
+$LegacyElasticsearch = & kubectl --context $Context -n $Namespace get statefulset/elasticsearch-nodes --ignore-not-found -o name
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the earlier Elasticsearch StatefulSet.' }
+if ($LegacyElasticsearch) {
+    Write-Host 'Scaling down the earlier Elasticsearch StatefulSet. Its existing persistent disks are retained.'
+    Invoke-Kubectl -KubectlArguments @('-n', $Namespace, 'scale', 'statefulset/elasticsearch-nodes', '--replicas=0')
+}
+
 Write-Host 'Deploying the data services with the Windows resource profile...'
 Invoke-Kubectl -KubectlArguments @('apply', '-k', 'k8s/overlays/windows/stores')
 foreach ($StatefulSet in @('kafka', 'cassandra', 'elasticsearch')) {

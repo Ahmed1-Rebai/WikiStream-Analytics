@@ -63,6 +63,11 @@ images in Docker Desktop, and starts the complete streaming pipeline. The first
 run downloads several large images and may take a while. To open the interfaces,
 start each port-forward in its own PowerShell window:
 
+When moving from the earlier Windows setup, the script asks before replacing
+its incompatible Kafka StatefulSet. Confirming deletes that old Kafka pod and
+its temporary event log. Existing Cassandra disks are reused; the old
+Elasticsearch StatefulSet is scaled down and its disks are retained.
+
 ```powershell
 kubectl --context docker-desktop -n wikistream-ns port-forward svc/kibana 5601:5601
 kubectl --context docker-desktop -n wikistream-ns port-forward svc/elasticsearch 9200:9200
