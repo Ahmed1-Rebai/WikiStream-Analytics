@@ -30,7 +30,7 @@ FROM apache/spark:${SPARK_VERSION}-scala2.12-java17-python3-ubuntu AS runtime
 COPY --from=jars --chown=spark:spark /jars/ /opt/spark/jars/
 COPY --chown=spark:spark main.py /opt/wikistream/main.py
 COPY --chown=spark:spark wikistream/ /opt/wikistream/wikistream/
-# Executors import the job's modules too (the geolocation step runs on them).
+# Makes the job's package importable by the driver, the executors and the tests.
 ENV PYTHONPATH=/opt/wikistream \
     PYSPARK_PYTHON=python3
 USER spark
