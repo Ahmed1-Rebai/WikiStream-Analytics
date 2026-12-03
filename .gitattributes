@@ -1,0 +1,5 @@
+# Scripts and sources run inside Linux containers: always check them out with
+# LF line endings, whatever the platform.
+* text=auto eol=lf
+*.jpg binary
+*.png binary
