@@ -21,6 +21,8 @@ __pycache__/
 # Office lock files
 .~lock.*#
 
-# Presentation deck and video: kept local until reviewed
+# Presentation deck and video: local only, never versioned
 /docs/presentation/
 /video/
+*.pptx
+*.mp4
