@@ -1,4 +1,4 @@
-# WikiStream Analytics — single entry point for the Linux profile.
+# WikiStream Analytics — single entry point of the platform.
 # Run `make help` for the list of targets.
 
 SHELL := /usr/bin/env bash

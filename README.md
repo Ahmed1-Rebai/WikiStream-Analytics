@@ -1,7 +1,10 @@
 # WikiStream Analytics
 
+[![CI](https://github.com/Ahmed1-Rebai/WikiStream-Analytics/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ahmed1-Rebai/WikiStream-Analytics/actions/workflows/ci.yml)
+
 Every edit made to Wikipedia and its sister projects, anywhere in the world,
-captured, stored and visualised within about five seconds.
+captured, stored and indexed within about five seconds, then shown on a live
+dashboard.
 
 WikiStream is a **Kappa architecture** running on Kubernetes: one streaming
 path from Wikimedia's live event stream to two NoSQL stores chosen for what
@@ -10,9 +13,9 @@ each does best, and a real-time dashboard on top.
 ![WikiStream dashboard](docs/images/dashboard-overview.jpg)
 ![Map of the edited articles and word cloud](docs/images/dashboard-map.jpg)
 
-> This is the **`linux` branch**: the full-size platform, whose cluster is
-> itself created from code. The [`windows`](../../tree/windows) branch holds
-> the reduced profile for Docker Desktop on a 16 GB Windows PC.
+> This branch holds the full-size platform for Linux, whose cluster is itself
+> created from code. The [`windows`](../../tree/windows) branch holds the
+> reduced profile for Docker Desktop on a 16 GB Windows PC.
 
 ## Architecture
 
@@ -150,7 +153,7 @@ apps/
   producer/       Wikimedia EventStreams -> Kafka bridge
   spark/          Structured Streaming job, its image and its unit tests
 scripts/          Chaos tests, exactly-once audit, dashboard export
-docs/             Specification, roadmap, architecture notes
+docs/             Specification, roadmap, architecture, screenshots
 Makefile          The single entry point
 ```
 
@@ -171,6 +174,10 @@ Makefile          The single entry point
 
 ## Documentation
 
-- [docs/description.md](docs/description.md) — specification (French)
-- [docs/phases.md](docs/phases.md) — roadmap and status (French)
-- [docs/architecture.md](docs/architecture.md) — design decisions and measured results (French)
+- [docs/description.md](docs/description.md) — specification and technical architecture
+- [docs/phases.md](docs/phases.md) — roadmap and status
+- [docs/architecture.md](docs/architecture.md) — design decisions and measured results
+
+## Authors
+
+Ahmed Rebai and Omar Zouari — NoSQL databases course project, 2026–2027.
