@@ -1,155 +1,155 @@
-# Architecture et choix de conception
+# Architecture and design decisions
 
-Ce document explique *pourquoi* la plateforme est construite ainsi, et ce qui a été mesuré. Le *quoi* est dans [description.md](description.md), le *comment faire* dans le [README](../README.md).
+This document explains *why* the platform is built this way, and what was measured. The *what* is in [description.md](description.md), the *how to* in the [README](../README.md).
 
-## 1. Vue d'ensemble : une architecture Kappa
+## 1. Overview: a Kappa architecture
 
 ```mermaid
 flowchart LR
-    WM([Wikimedia EventStreams]) -- SSE --> P[Producteur]
-    P -- écritures idempotentes --> K[(Kafka · 3 brokers)]
-    K --> Q1[Requête « cassandra-ledger »]
-    K --> Q2[Requête « elasticsearch-index »]
+    WM([Wikimedia EventStreams]) -- SSE --> P[Producer]
+    P -- idempotent writes --> K[(Kafka · 3 brokers)]
+    K --> Q1[Query: cassandra-ledger]
+    K --> Q2[Query: elasticsearch-index]
     subgraph Spark Structured Streaming
       Q1
       Q2
     end
-    Q1 -- LOCAL_QUORUM --> C[(Cassandra · 3 nœuds)]
-    Q2 -- id du document = id de l'événement --> E[(Elasticsearch · 3 nœuds)]
-    API([API MediaWiki]) -. coordonnées, débit limité .-> Q2
+    Q1 -- LOCAL_QUORUM --> C[(Cassandra · 3 nodes)]
+    Q2 -- document id = event id --> E[(Elasticsearch · 3 nodes)]
+    API([MediaWiki API]) -. coordinates, rate-limited .-> Q2
     E --> KB[Kibana]
 ```
 
-Une architecture Kappa n'a qu'**un seul chemin de traitement**, le flux. Il n'y a pas de couche batch à maintenir en parallèle (architecture Lambda) : le journal Kafka est la source de vérité et il est **rejouable**. Pour recalculer une vue — nouveau champ, nouveau modèle d'index — on relance le job depuis le début du journal au lieu d'écrire un second pipeline.
+A Kappa architecture has **a single processing path**, the stream. There is no batch layer to maintain alongside it (Lambda architecture): the Kafka log is the source of truth and it is **replayable**. To recompute a view — a new field, a new index template — the job is restarted from the beginning of the log instead of writing a second pipeline.
 
-Conséquences concrètes dans ce projet :
+What this means here:
 
-- Kafka conserve les événements **bruts, octet pour octet** (24 h). Le producteur ne transforme rien ; toute la logique vit dans Spark, donc toute la logique est rejouable.
-- Les deux destinations sont des **vues dérivées** du même journal, alimentées par deux requêtes de streaming indépendantes (offsets et checkpoints séparés). Si Elasticsearch est indisponible, le registre Cassandra continue d'être alimenté, et inversement.
-- Cette indépendance a dû être **construite** : les deux requêtes partagent les mêmes exécuteurs, et les écritures vers une base injoignable les monopolisaient en attentes de connexion, affamant l'autre requête. Un *disjoncteur* vérifie donc la disponibilité d'Elasticsearch avant chaque micro-batch et, s'il est injoignable, retient le micro-batch sur le driver sans lancer aucune tâche. Chaque requête est en outre supervisée séparément : si elle échoue, elle seule est relancée depuis son checkpoint.
+- Kafka keeps the events **raw, byte for byte** (24 h). The producer transforms nothing; all the logic lives in Spark, so all the logic can be replayed.
+- The two destinations are **views derived** from the same log, fed by two independent streaming queries (separate offsets and checkpoints). If Elasticsearch is unavailable, the Cassandra ledger keeps being fed, and vice versa.
+- That independence had to be **built**: the two queries share the same executors, and writes to an unreachable store held them in connection timeouts, starving the other query. A *circuit breaker* therefore checks that Elasticsearch is available before each micro-batch and, if it is not, holds the micro-batch on the driver without launching any task. Each query is also supervised separately: if one fails, it alone is restarted from its checkpoint.
 
-## 2. Persistance polyglotte : à chaque base son rôle
+## 2. Polyglot persistence: each store in its role
 
 | | Cassandra | Elasticsearch |
 |---|---|---|
-| Rôle | Registre : tout ce que Wikimedia a émis | Vue analytique et moteur de recherche |
-| Contenu | Tous les événements, charge utile brute incluse | Événements non mineurs, enrichis (géolocalisation, latence) |
-| Profil | Écritures massives, lectures par clé | Lectures riches : texte, agrégations, géographie |
-| Modèle | Colonnes larges, une table par requête | Documents, un index par jour |
-| CAP | **AP** — cohérence réglable par requête | **CP** — refuse d'écrire sans quorum de maîtres |
+| Role | Ledger: everything Wikimedia emitted | Analytical view and search engine |
+| Content | All valid events, raw payload included | Non-minor events, enriched (geolocation, latency) |
+| Profile | Massive writes, reads by key | Rich reads: text, aggregations, geography |
+| Model | Wide columns, one table per query | Documents, one index per day |
+| CAP | **AP** — consistency tunable per query | **CP** — refuses writes without a quorum of masters |
 
-### 2.1. Cassandra : un modèle guidé par les requêtes
+### 2.1. Cassandra: a query-driven model
 
-Dans Cassandra, on ne modélise pas les données puis les requêtes : on part des requêtes, et on écrit **une table par motif d'accès**, dénormalisée, de sorte que chaque requête lise une seule partition. Spark écrit donc chaque événement dans trois tables ([schema.cql](../k8s/bootstrap/cassandra/schema.cql)) :
+In Cassandra you do not model the data and then the queries: you start from the queries and write **one table per access pattern**, denormalised, so that each query reads a single partition. Spark therefore writes each event to three tables ([schema.cql](../k8s/bootstrap/cassandra/schema.cql)):
 
-| Requête | Table | Clé de partition | Tri |
+| Query | Table | Partition key | Order |
 |---|---|---|---|
-| Que s'est-il passé sur le wiki W pendant l'heure H ? | `wikimedia_events` | `(wiki, event_hour)` | plus récent d'abord |
-| Qu'a fait le contributeur U le jour J ? | `events_by_user` | `(username, event_day)` | plus récent d'abord |
-| Quel est l'historique de la page P ? | `events_by_page` | `(wiki, title)` | plus récent d'abord |
+| What happened on wiki W during hour H? | `wikimedia_events` | `(wiki, event_hour)` | newest first |
+| What did contributor U do on day D? | `events_by_user` | `(username, event_day)` | newest first |
+| What is the history of page P? | `events_by_page` | `(wiki, title)` | newest first |
 
-Choix notables :
+Notable choices:
 
-- **Partitions bornées.** Wikidata et Commons reçoivent plusieurs événements par seconde. Partitionner par jour produirait des partitions de plusieurs centaines de Mo ; le compartiment horaire les maintient sous 100 Mo, seuil de bonne pratique.
-- **Clé primaire = idempotence.** La clé de regroupement se termine par `event_id`. Réécrire un événement écrase la même ligne : c'est ce qui rend les rejeux inoffensifs (voir §3).
-- **Séries temporelles.** Compaction par fenêtres de temps (TWCS) et TTL de 7 jours : les SSTables expirées sont supprimées d'un bloc, sans compaction coûteuse. La rétention est une décision de déploiement, alignée sur celle d'Elasticsearch.
-- **Topologie.** `NetworkTopologyStrategy` avec RF = 3 et un snitch conscient des racks : les trois copies de chaque ligne sont dans trois zones différentes.
-- **Pas de compteurs.** Les agrégats (éditions par wiki, par minute…) sont calculés par Elasticsearch à la lecture. Un compteur Cassandra n'est pas idempotent : un rejeu le fausserait.
+- **Bounded partitions.** Wikidata and Commons receive several events per second. Partitioning by day would produce partitions of several hundred MB; the hourly bucket keeps them under 100 MB, the recommended threshold.
+- **Primary key = idempotence.** The clustering key ends with `event_id`. Writing an event again overwrites the same row: this is what makes replays harmless (see §3).
+- **Time series.** Time-window compaction (TWCS) and a 7-day TTL: expired SSTables are dropped as a whole, without expensive compaction. The retention is a deployment decision, aligned with Elasticsearch.
+- **Topology.** `NetworkTopologyStrategy` with RF 3 and a rack-aware snitch: the three copies of each row are in three different zones.
+- **No counters.** Aggregates (edits per wiki, per minute…) are computed by Elasticsearch at read time. A Cassandra counter is not idempotent: a replay would corrupt it.
 
-### 2.2. Elasticsearch : un index par jour
+### 2.2. Elasticsearch: one index per day
 
-Un modèle d'index ([index-template.json](../k8s/bootstrap/elasticsearch/index-template.json)) s'applique à `wikimedia-events-AAAA-MM-JJ` : 3 shards primaires, 1 réplica, mapping explicite (`geo_point`, mots-clés, texte). Une politique ILM supprime les index de plus de 7 jours : supprimer un index entier est instantané, là où supprimer des documents un à un fragmente les segments. L'*allocation awareness* garantit qu'un shard primaire et son réplica ne sont jamais dans la même zone.
+An index template ([index-template.json](../k8s/bootstrap/elasticsearch/index-template.json)) applies to `wikimedia-events-YYYY-MM-DD`: 3 primary shards, 1 replica, explicit mapping (`geo_point`, keywords, text). An ILM policy deletes indices older than 7 days: deleting a whole index is instantaneous, whereas deleting documents one by one fragments the segments. Allocation awareness guarantees that a primary shard and its replica are never in the same zone.
 
-## 3. Exactly-once de bout en bout
+## 3. End-to-end exactly-once
 
-« Exactly-once » ne signifie pas que chaque message ne circule qu'une fois — c'est impossible en présence de pannes — mais que **l'effet** de chaque événement est appliqué exactement une fois. Trois mécanismes s'enchaînent :
+"Exactly-once" does not mean that each message travels only once — that is impossible in the presence of failures — but that the **effect** of each event is applied exactly once. Three mechanisms form the chain:
 
-| Tronçon | Risque | Mécanisme |
+| Hop | Risk | Mechanism |
 |---|---|---|
-| Wikimedia → Kafka | Coupure du flux, redémarrage du producteur | Reprise par `Last-Event-ID` ; après redémarrage, rejeu depuis l'horodatage du dernier événement présent dans Kafka. Producteur Kafka idempotent (`acks=all`). |
-| Kafka → Spark | Panne du driver ou d'un exécuteur en plein micro-batch | Offsets enregistrés dans un checkpoint persistant *avant* le traitement : le micro-batch interrompu est rejoué à l'identique. |
-| Spark → bases | Le rejeu réécrit des événements déjà écrits | Sinks idempotents : clé primaire dans Cassandra, identifiant de document = identifiant d'événement dans Elasticsearch. |
+| Wikimedia → Kafka | Stream disconnection, producer restart | Resume with `Last-Event-ID`; after a restart, replay from the timestamp of the newest event in Kafka. Idempotent Kafka producer (`acks=all`). |
+| Kafka → Spark | Driver or executor failure in the middle of a micro-batch | Offsets recorded in a persistent checkpoint *before* processing: the interrupted micro-batch is replayed identically. |
+| Spark → stores | The replay rewrites events that were already written | Idempotent sinks: primary key in Cassandra, document id = event id in Elasticsearch. |
 
-Autrement dit : livraison *au moins une fois* + écritures *idempotentes* = effet *exactement une fois*. L'identifiant utilisé, `meta.id`, est l'UUID attribué par Wikimedia à chaque événement.
+In other words: *at-least-once* delivery + *idempotent* writes = *exactly-once* effect. The identifier, `meta.id`, is the UUID Wikimedia assigns to each event.
 
-**Ce n'est pas qu'une affirmation : c'est vérifié.** [scripts/reconcile.sh](../scripts/reconcile.sh) compare, pour une minute close et par wiki, le nombre d'événements distincts dans Kafka, le nombre de lignes dans Cassandra et le nombre de documents dans Elasticsearch. L'audit est exécuté automatiquement après chaque test de panne (§6).
+**This is not just a claim: it is verified.** [scripts/reconcile.sh](../scripts/reconcile.sh) compares, for one closed minute and per wiki, the number of distinct events in Kafka, of rows in Cassandra and of documents in Elasticsearch. The audit runs automatically after each scripted failure test (§6).
 
-## 4. Théorème CAP : ce que la plateforme démontre
+## 4. CAP theorem: what the platform demonstrates
 
-En cas de partition réseau, un système distribué doit choisir entre cohérence (C) et disponibilité (A).
+During a network partition, a distributed system must choose between consistency (C) and availability (A).
 
-**Cassandra — AP, avec cohérence réglable.** Il n'y a pas de nœud maître : tout nœud accepte les écritures. Le niveau de cohérence se choisit par requête. Le pipeline écrit en `LOCAL_QUORUM` (2 réplicas sur 3) : un nœud peut tomber sans interrompre les écritures ni perdre la cohérence des lectures en quorum. Avec deux nœuds en panne, une écriture en `ONE` reste acceptée — Cassandra préfère rester disponible, quitte à réconcilier plus tard (*hinted handoff*, *read repair*).
+**Cassandra — AP, with tunable consistency.** There is no master: every node accepts writes. The consistency level is chosen per query. The pipeline writes with `LOCAL_QUORUM` (2 replicas out of 3): one node can fail without interrupting writes or weakening quorum reads. With two nodes down, a write at `ONE` is still accepted — Cassandra prefers to stay available and reconcile later (*hinted handoff*, *read repair*).
 
-**Elasticsearch — CP.** Le cluster élit un maître à la majorité des nœuds éligibles (2 sur 3). Sans majorité, il n'y a plus de maître et le cluster **refuse les écritures** plutôt que de risquer deux moitiés divergentes (*split-brain*). Avec un seul nœud en panne, la majorité subsiste et le service continue.
+**Elasticsearch — CP.** The cluster elects a master by majority of the eligible nodes (2 out of 3). Without a majority there is no master, and the cluster **refuses writes** rather than risk two diverging halves (*split-brain*). With a single node down, the majority remains and the service continues.
 
-À reproduire en démonstration, flux en marche :
+To reproduce as a demonstration, with the stream flowing:
 
 ```bash
-# Un nœud de chaque base en moins : tout continue (quorum partout)
+# One node of each store down: everything continues (quorum everywhere)
 make chaos FAILURE=zone
 
-# Deux nœuds Elasticsearch en moins : plus de quorum, plus de maître, plus de réponse...
+# Two Elasticsearch nodes down: no quorum, no master, no answer...
 kubectl -n wikistream-ns scale statefulset/elasticsearch --replicas=1
 curl -s -m 5 localhost:9200/_cluster/health
-# ...tandis que Cassandra continue d'ingérer en temps réel
+# ...while Cassandra keeps ingesting in real time
 kubectl -n wikistream-ns exec cassandra-0 -- cqlsh -e "SELECT event_time, title FROM wikistream.wikimedia_events
   WHERE wiki = 'commonswiki' AND event_hour = '$(date -u +%Y-%m-%dT%H):00:00Z' LIMIT 3;"
-# Retour du quorum : Elasticsearch rattrape son retard, sans perte (make reconcile)
+# Quorum restored: Elasticsearch catches up, without loss (make reconcile)
 kubectl -n wikistream-ns scale statefulset/elasticsearch --replicas=3
 ```
 
-**Kafka** se place du côté de la cohérence : avec `min.insync.replicas=2` et `unclean.leader.election.enable=false`, un producteur en `acks=all` n'obtient un accusé que lorsque deux brokers ont l'événement, et un réplica en retard ne peut jamais devenir leader.
+**Kafka** sides with consistency: with `min.insync.replicas=2` and `unclean.leader.election.enable=false`, a producer using `acks=all` is acknowledged only once at least two brokers hold the event, and an out-of-date replica can never become leader.
 
-## 5. Kubernetes : l'état géré par le code
+## 5. Kubernetes: state managed as code
 
-- **Cluster déclaratif.** [infra/k3d/cluster.yaml](../infra/k3d/cluster.yaml) décrit les nœuds, leurs zones, les ports publiés et l'emplacement de l'état. `make cluster-up` est idempotent ; `make cluster-down` ne laisse rien derrière.
-- **StatefulSets.** Identité réseau stable (`cassandra-0`, `kafka-1`…) et volume persistant propre à chaque réplica : un pod recréé retrouve son nom et ses données. Cassandra démarre ses nœuds un par un (allocation cohérente des jetons) ; Kafka et Elasticsearch démarrent ensemble, car leur quorum exige une majorité.
-- **Zones.** Kubernetes copie la zone du nœud sur le pod ; chaque base la lit par l'API *downward* et s'en sert comme rack. `topologySpreadConstraints` impose un réplica par zone.
-- **Trois couches Kustomize**, appliquées dans l'ordre : stockages → modèle de données (jobs idempotents) → pipeline. Les ConfigMaps générées portent une empreinte de leur contenu : modifier une configuration redéploie automatiquement ce qui en dépend.
-- **Spark natif Kubernetes.** Pas de cluster Spark autonome : le driver (un StatefulSet d'un seul pod, pour qu'il n'y en ait jamais deux) demande ses exécuteurs à l'API Kubernetes, avec un rôle RBAC limité à son namespace. L'allocation dynamique ajuste leur nombre de 1 à 3 selon la charge.
-- **Principe « crash-only ».** Producteur et driver ne tentent pas de survivre à une erreur irrécupérable : ils s'arrêtent, Kubernetes les relance, et ils reprennent exactement là où ils en étaient. Un seul chemin de reprise, exercé à chaque redémarrage.
+- **Declarative cluster.** [infra/k3d/cluster.yaml](../infra/k3d/cluster.yaml) describes the nodes, their zones, the published ports and where the state lives. `make cluster-up` is idempotent; `make cluster-down` leaves nothing behind.
+- **StatefulSets.** Stable network identity (`cassandra-0`, `kafka-1`…) and a persistent volume per replica: a recreated pod finds its name and its data again. Cassandra starts its nodes one at a time (consistent token allocation); Kafka and Elasticsearch start together, because their quorum requires a majority.
+- **Zones.** Kubernetes copies the node's zone onto the pod; each store reads it through the downward API and uses it as its rack. `topologySpreadConstraints` enforces one replica per zone.
+- **Three Kustomize layers**, applied in order: stores → data model (idempotent jobs) → pipeline. Generated ConfigMaps carry a hash of their content: changing a configuration automatically redeploys whatever depends on it.
+- **Kubernetes-native Spark.** There is no standalone Spark cluster: the driver (a single-pod StatefulSet, so that there are never two) requests its executors from the Kubernetes API, with an RBAC role limited to its namespace. Dynamic allocation adjusts their number from 1 to 3 according to the load.
+- **Crash-only principle.** The producer and the driver do not try to survive an unrecoverable error: they stop, Kubernetes restarts them, and they resume exactly where they were. One recovery path, exercised at every restart.
 
-## 6. Résilience : résultats mesurés
+## 6. Resilience: measured results
 
-Protocole de [scripts/chaos.sh](../scripts/chaos.sh), flux réel en marche (30 à 40 événements par seconde) : état initial sain → injection de la panne → mesure, toutes les 5 secondes pendant 90 secondes, de la **fraîcheur** de chaque base (âge de l'événement le plus récent) → attente du rétablissement → audit *exactly-once* de la minute de la panne.
+Protocol of [scripts/chaos.sh](../scripts/chaos.sh), with the live stream flowing (30 to 40 events per second): healthy initial state → failure injection → every 5 seconds for 90 seconds, measure the **freshness** of each store (age of its newest event) → wait for recovery → *exactly-once* audit of the minute of the failure. The quorum-loss test is run by hand, with the commands of §4.
 
-| Panne injectée | Retard max. Cassandra | Retard max. Elasticsearch | Flux interrompu ? | Audit *exactly-once* |
+| Injected failure | Max. lag, Cassandra | Max. lag, Elasticsearch | Stream interrupted? | *Exactly-once* audit |
 |---|---|---|---|---|
-| *(référence, sans panne)* | 3 à 8 s | 3 à 8 s | — | conforme |
-| 1 nœud Cassandra tué | 8 s | 8 s | non | conforme |
-| 1 broker Kafka tué | 7 s | 8 s | non | conforme |
-| 1 nœud Elasticsearch tué | 10 s | 10 s | non | conforme |
-| Producteur tué | 6 s | 8 s | non (rejeu du flux) | conforme |
-| Driver Spark tué | 27 s | 31 s | ≈ 30 s, puis rattrapage | conforme |
-| Zone entière éteinte (90 s) | 35 s | 57 s | ≈ 60 s de détection, puis reprise **zone toujours éteinte** | conforme |
-| Elasticsearch sans quorum (2 nœuds sur 3 arrêtés, 125 s) | 6 s | suspendu 125 s, puis rattrapage | Cassandra : non — Elasticsearch : oui (CP) | conforme |
+| *(baseline, no failure)* | 3 to 8 s | 3 to 8 s | — | passed |
+| 1 Cassandra node killed | 8 s | 8 s | no | passed |
+| 1 Kafka broker killed | 7 s | 8 s | no | passed |
+| 1 Elasticsearch node killed | 10 s | 10 s | no | passed |
+| Producer killed | 6 s | 8 s | no (stream replayed) | passed |
+| Spark driver killed | 27 s | 31 s | ≈ 30 s, then catch-up | passed |
+| Whole zone powered off (90 s) | 35 s | 57 s | ≈ 60 s to detect, then resumes **with the zone still off** | passed |
+| Elasticsearch without quorum (2 of 3 nodes stopped, 125 s) | 6 s | suspended 125 s, then catch-up | Cassandra: no — Elasticsearch: yes (CP) | passed |
 
-« Retard » : âge de l'événement le plus récent présent dans la base, soit la latence de bout en bout vue de l'extérieur. Mesures relevées le 14 novembre 2026 sur le cluster décrit dans [description.md](description.md).
+"Lag" is the age of the newest event in the store, that is the end-to-end latency seen from outside. Measured on 14 November 2026 on the cluster described in [description.md](description.md).
 
-Lecture des résultats :
+Reading the results:
 
-- **Perte d'un nœud d'une base** (Cassandra, Kafka, Elasticsearch) : le flux ne s'interrompt pas. Le quorum subsiste, le pod est recréé par son StatefulSet, retrouve son volume et se resynchronise.
-- **Perte du producteur ou du driver Spark** : le producteur redémarre en quelques secondes et fait rejouer le flux Wikimedia depuis le dernier événement présent dans Kafka ; le driver reprend depuis ses checkpoints et rattrape son retard. Aucun événement n'est perdu.
-- **Perte d'une zone entière** : un broker Kafka, un nœud Cassandra et un nœud Elasticsearch disparaissent simultanément et sans préavis. Les clients mettent environ une minute à détecter la panne et à basculer, puis le flux reprend alors que la zone est toujours éteinte. C'est le scénario que le profil à nœud unique ne peut pas démontrer.
-- **Elasticsearch sans quorum** : illustration directe du théorème CAP. Elasticsearch cesse de répondre plutôt que de risquer l'incohérence ; Cassandra, alimenté par une requête indépendante, continue d'ingérer en temps réel. Au retour du quorum, la requête Elasticsearch reprend là où elle s'était arrêtée.
+- **Losing one node of a store** (Cassandra, Kafka, Elasticsearch): the stream is not interrupted. The quorum remains, the pod is recreated by its StatefulSet, finds its volume again and resynchronises.
+- **Losing the producer or the Spark driver:** the producer restarts within seconds and has the Wikimedia stream replayed from the newest event in Kafka; the driver resumes from its checkpoints and catches up. No event is lost.
+- **Losing a whole zone:** a Kafka broker, a Cassandra node and an Elasticsearch node disappear at the same time, without warning. Clients take about a minute to detect the failure and fail over, then the stream resumes while the zone is still off. A single-node deployment cannot demonstrate this scenario.
+- **Elasticsearch without quorum:** a direct illustration of the CAP theorem. Elasticsearch stops answering rather than risk inconsistency; Cassandra, fed by an independent query, keeps ingesting in real time. Once the quorum is back, the Elasticsearch query resumes where it stopped.
 
-Dans tous les cas, l'audit confirme l'égalité Kafka = Cassandra = Elasticsearch.
+In every case, the audit confirms Kafka = Cassandra = Elasticsearch.
 
-## 7. Performances observées
+## 7. Observed performance
 
-| Mesure | Valeur |
+| Measure | Value |
 |---|---|
-| Débit du flux Wikimedia | 30 à 40 événements/s |
-| Latence de bout en bout (modification → document indexé) | médiane ≈ 5 s, 95ᵉ centile ≈ 8 s |
-| Durée d'un micro-batch | 1 à 4 s |
-| Rattrapage après arrêt | jusqu'à 20 000 événements par micro-batch |
-| Articles géolocalisés | ≈ 4 par minute avec le quota anonyme de l'API (10 requêtes/min) |
+| Wikimedia stream throughput | 30 to 40 events/s |
+| End-to-end latency (edit → indexing) | median ≈ 5 s, 95th percentile ≈ 8 s |
+| Micro-batch duration | 1 to 4 s |
+| Catch-up after a stop | up to 20,000 events per micro-batch |
+| Geolocated articles | ≈ 4 per minute with the anonymous API quota (10 requests/min) |
 
-La latence est dominée par le déclencheur de 5 secondes des micro-batchs : c'est un choix (regrouper les écritures) et non une limite.
+Latency is dominated by the 5-second trigger of the micro-batches: that is a choice (grouping writes), not a limit.
 
-## 8. Limites assumées
+## 8. Known limits
 
-- **Une seule machine physique.** Les zones sont simulées par des conteneurs ; la panne de la machine hôte arrête tout.
-- **Pas d'authentification ni de chiffrement.** Les services ne sont publiés que sur l'interface de bouclage. Un déploiement réel activerait la sécurité d'Elasticsearch, l'authentification Cassandra et TLS/SASL sur Kafka.
-- **Géolocalisation partielle.** Elle concerne le sujet des articles, non les contributeurs (dont l'adresse IP n'est plus publiée), et dépend du quota de l'API MediaWiki.
-- **Rétention courte.** 24 h dans Kafka, 7 jours dans les bases : adaptée à un poste de travail, à allonger pour une historisation réelle.
+- **A single physical machine.** The zones are simulated by containers; a failure of the host stops everything.
+- **No authentication or encryption.** Services are only published on the loopback interface. A real deployment would enable Elasticsearch security, Cassandra authentication and TLS/SASL on Kafka.
+- **Partial geolocation.** It concerns the subject of the articles, not the contributors (whose IP address is no longer published), and depends on the MediaWiki API quota.
+- **Short retention.** 24 h in Kafka, 7 days in the stores: suited to a workstation, to be extended for real historical storage.

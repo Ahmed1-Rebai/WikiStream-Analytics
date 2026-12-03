@@ -1,57 +1,53 @@
-# Feuille de Route : WikiStream Analytics
-**Comment utiliser ce document :** Ce fichier divise la construction du projet en 5 phases strictes. On ne passe jamais à la phase suivante tant que la précédente n'est pas testée et validée. Chaque tâche cochée indique la commande ou le fichier qui la réalise.
+# Roadmap
 
-> État sur la branche `linux` : **les cinq phases sont terminées et vérifiées.** La branche `windows` (profil réduit Docker Desktop) couvre les phases 1 à 3.
+The project was built in five phases, each tested and validated before the next one started. Every task names the command or the file that delivers it.
 
----
+> Status: **all five phases are complete and verified.**
 
-## Phase 1 : Préparation de l'Infrastructure K8s
-**Objectif :** Avoir un cluster Kubernetes local fonctionnel, prêt à recevoir des bases de données, entièrement créé par le code.
-**Tâches :**
-1. [x] Décrire le cluster de façon déclarative : 1 nœud de contrôle + 3 nœuds de travail, un par zone — [infra/k3d/cluster.yaml](../infra/k3d/cluster.yaml).
-2. [x] Vérifier le poste avant de créer le cluster (limites noyau, mémoire, disque, ports) — [infra/preflight.sh](../infra/preflight.sh).
-3. [x] Créer le cluster et le *Namespace* dédié `wikistream-ns` — `make cluster-up`.
+## Phase 1: Kubernetes infrastructure
 
----
+**Goal:** a working local Kubernetes cluster, ready to host databases and created entirely from code.
 
-## Phase 2 : Déploiement du Cluster NoSQL et Kafka
-**Objectif :** Déployer les bases de données (StatefulSets) et le broker de messages — `make stores`, couche [k8s/stores](../k8s/stores).
-**Tâches :**
-1. [x] Déployer Kafka en KRaft à 3 brokers (facteur de réplication 3, `min.insync.replicas=2`), sans ZooKeeper.
-2. [x] Déployer Apache Cassandra en StatefulSet de 3 nœuds, conscient des racks.
-3. [x] Déployer Elasticsearch en StatefulSet de 3 nœuds avec *shard allocation awareness*, et Kibana.
-4. [x] Répartir chaque base à raison d'un réplica par zone et limiter les interruptions volontaires (`PodDisruptionBudget`).
+- [x] Declare the cluster: 1 control-plane node and 3 workers, one per zone — [infra/k3d/cluster.yaml](../infra/k3d/cluster.yaml).
+- [x] Check the machine before creating the cluster (kernel limits, memory, disk, ports) — [infra/preflight.sh](../infra/preflight.sh).
+- [x] Create the cluster and its dedicated namespace `wikistream-ns` — `make cluster-up`, then `make stores`.
 
----
+## Phase 2: NoSQL stores and Kafka
 
-## Phase 3 : Modélisation NoSQL et Script d'Ingestion (Kafka Producer)
-**Objectif :** Créer les tables/index et commencer à capter la donnée — `make bootstrap`, couche [k8s/bootstrap](../k8s/bootstrap).
-**Tâches :**
-1. [x] Créer le topic Kafka `wikimedia-recentchange` (6 partitions, 3 réplicas).
-2. [x] Créer le Keyspace et les tables Cassandra (RF=3) selon un modèle guidé par les requêtes : `wikimedia_events`, `events_by_user`, `events_by_page` — [schema.cql](../k8s/bootstrap/cassandra/schema.cql).
-3. [x] Appliquer le modèle d'index Elasticsearch avec un champ `geo_point` et une rétention de 7 jours — [index-template.json](../k8s/bootstrap/elasticsearch/index-template.json).
-4. [x] Conteneuriser et démarrer le producteur qui envoie les événements EventStreams au topic Kafka — [apps/producer](../apps/producer).
+**Goal:** deploy the databases and the message log as StatefulSets — `make stores`, layer [k8s/stores](../k8s/stores).
 
----
+- [x] Deploy Kafka in KRaft mode with 3 brokers (replication factor 3, `min.insync.replicas=2`), without ZooKeeper.
+- [x] Deploy Apache Cassandra as a rack-aware StatefulSet of 3 nodes.
+- [x] Deploy Elasticsearch as a StatefulSet of 3 nodes with shard allocation awareness, and Kibana.
+- [x] Spread each store over the zones, one replica each, and limit voluntary disruptions (`PodDisruptionBudget`).
 
-## Phase 4 : Stream Processing (Spark Structured Streaming)
-**Objectif :** Connecter les flux. Spark lit Kafka, transforme la donnée, et écrit dans Cassandra et Elastic — `make images pipeline`, [apps/spark](../apps/spark) et couche [k8s/pipeline](../k8s/pipeline).
-**Tâches :**
-1. [x] Coder le job PySpark : deux requêtes de streaming indépendantes, une par destination.
-2. [x] Ajouter la logique de transformation : nettoyage, type de contributeur, projet et langue, exclusion des modifications mineures de l'index de recherche, géolocalisation de l'article modifié (les adresses IP n'étant plus publiées par Wikimedia).
-3. [x] Configurer les connecteurs Spark-Cassandra et Spark-Elasticsearch (Sinks), idempotents pour garantir l'*exactly-once*.
-4. [x] Déployer Spark nativement sur Kubernetes : driver avec checkpoints persistants, exécuteurs créés à la demande (1 à 3).
-5. [x] Tester les transformations — `make test` (30 tests unitaires).
+## Phase 3: NoSQL modelling and ingestion
 
----
+**Goal:** create the tables and indices, and start capturing data — `make bootstrap`, layer [k8s/bootstrap](../k8s/bootstrap).
 
-## Phase 5 : Visualisation (Kibana) et Tests de Résilience
-**Objectif :** Créer le Dashboard final et prouver que le système est robuste.
-**Tâches :**
-1. [x] Configurer la Data View (Index Pattern) dans Kibana — importée par `make bootstrap`.
-2. [x] Créer la carte géographique, le camembert (bots vs humains) et le nuage de mots, complétés par des indicateurs, une chronologie et la latence de bout en bout — [dashboard.ndjson](../k8s/bootstrap/kibana/dashboard.ndjson).
-3. [x] *Crash Test :* tuer un pod Cassandra, un pod Kafka, un pod Elasticsearch, le driver Spark ou le producteur pendant que le flux tourne — `make chaos FAILURE=cassandra` (ou `kafka`, `elasticsearch`, `spark`, `producer`).
-4. [x] *Crash Test de zone :* éteindre un nœud de travail entier, soit un réplica de chaque base en même temps — `make chaos FAILURE=zone`.
-5. [x] Prouver qu'aucun événement n'est perdu ni dupliqué : audit de réconciliation Kafka / Cassandra / Elasticsearch — `make reconcile`.
+- [x] Create the Kafka topic `wikimedia-recentchange` (6 partitions, 3 replicas).
+- [x] Create the Cassandra keyspace and tables (RF 3) from a query-driven model: `wikimedia_events`, `events_by_user`, `events_by_page` — [schema.cql](../k8s/bootstrap/cassandra/schema.cql).
+- [x] Install the Elasticsearch index template with a `geo_point` field and a 7-day retention — [index-template.json](../k8s/bootstrap/elasticsearch/index-template.json).
+- [x] Containerise and start the producer that sends EventStreams events to the Kafka topic — [apps/producer](../apps/producer).
 
-Les résultats mesurés figurent dans [architecture.md](architecture.md#6-résilience--résultats-mesurés).
+## Phase 4: Stream processing (Spark Structured Streaming)
+
+**Goal:** connect the streams. Spark reads Kafka, transforms the data, and writes to Cassandra and Elasticsearch — `make images pipeline`, [apps/spark](../apps/spark) and layer [k8s/pipeline](../k8s/pipeline).
+
+- [x] Write the PySpark job: two independent streaming queries, one per destination.
+- [x] Add the transformations: cleaning, kind of contributor, project and language, exclusion of minor edits from the search index, geolocation of the edited article (Wikimedia no longer publishes IP addresses).
+- [x] Configure the Spark–Cassandra and Spark–Elasticsearch connectors as idempotent sinks, for exactly-once delivery.
+- [x] Deploy Spark natively on Kubernetes: a driver with persistent checkpoints, executors created on demand (1 to 3).
+- [x] Test the transformations — `make test` (30 unit tests).
+
+## Phase 5: Visualisation and resilience tests
+
+**Goal:** build the final dashboard and prove that the system is robust.
+
+- [x] Configure the Kibana data view — imported by `make bootstrap`.
+- [x] Create the map, the bots-versus-humans chart and the word cloud, plus indicators, a timeline and the end-to-end latency — [dashboard.ndjson](../k8s/bootstrap/kibana/dashboard.ndjson).
+- [x] Crash tests: kill a Cassandra pod, a Kafka pod, an Elasticsearch pod, the Spark driver or the producer while the stream is flowing — `make chaos FAILURE=cassandra` (or `kafka`, `elasticsearch`, `spark`, `producer`).
+- [x] Zone crash test: power off a whole worker node, that is one replica of each store at the same time — `make chaos FAILURE=zone`.
+- [x] Prove that no event is lost or duplicated: Kafka / Cassandra / Elasticsearch reconciliation audit — `make reconcile`.
+
+The measured results are in [architecture.md](architecture.md#6-resilience-measured-results).

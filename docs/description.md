@@ -1,70 +1,79 @@
-# Cahier des Charges et Architecture Technique
+# Specification and Technical Architecture
 
-**Titre du Projet :** WikiStream Analytics : Pipeline Kappa et Architecture NoSQL Distribuée pour l'Analyse des Flux Wikimedia.
-**Domaine :** Data Engineering, Systèmes Distribués, Bases de Données NoSQL, DevOps / Cloud Native.
+**Project:** WikiStream Analytics — a Kappa pipeline and distributed NoSQL architecture for analysing Wikimedia streams.
+**Fields:** data engineering, distributed systems, NoSQL databases, DevOps / cloud native.
 
-> Ce document décrit le **profil Linux** (branche `linux`) : la plateforme complète, dont le cluster lui-même est créé par le code. Le profil réduit pour Docker Desktop sur un PC Windows de 16 Go est décrit dans la branche `windows`.
+> This document describes the full platform, whose Kubernetes cluster is itself created from code. The reduced profile for Docker Desktop on a 16 GB Windows PC lives on the `windows` branch.
 
-## 1. Contexte et Problématique
-À l'ère du Big Data, les organisations font face au défi des "3 V" (Volume, Vélocité, Variété). Les architectures relationnelles classiques atteignent leurs limites lorsqu'il s'agit d'ingérer, de stocker et d'analyser des flux de données non structurées en temps réel.
-Le projet **WikiStream Analytics** répond à la problématique suivante : *Comment concevoir un système distribué hautement disponible, capable d'ingérer un flux mondial continu et imprévisible de données JSON, tout en permettant une historisation massive et une recherche spatio-temporelle avec une latence quasi nulle ?*
+## 1. Context and problem statement
 
-## 2. Description Générale
-Le projet consiste à concevoir et orchestrer une plateforme d'observabilité en temps réel basée sur le modèle d'**Architecture Kappa**. Le système capte chaque modification apportée à Wikipédia dans le monde (via l'API Wikimedia EventStreams), l'enrichit, et la distribue vers un stockage polyglotte NoSQL (Cassandra et Elasticsearch). L'aboutissement est un tableau de bord dynamique Kibana monitorant les tendances et la géolocalisation des articles modifiés, environ cinq secondes après chaque modification.
+Big Data systems face the "3 Vs": volume, velocity and variety. Classic relational architectures reach their limits when semi-structured data must be ingested, stored and analysed as it arrives.
 
-## 3. Le Pipeline de Données (Data Pipeline)
-1. **Ingestion Temps Réel :** Un service Python, déployé dans le cluster, écoute l'API Wikimedia EventStreams et publie chaque événement JSON, octet pour octet, dans **Apache Kafka**. Le producteur est idempotent et ne perd jamais sa position : après une coupure ou un redémarrage, il demande à Wikimedia de rejouer le flux depuis le dernier événement présent dans Kafka.
-2. **Stream Processing :** **Apache Spark (Structured Streaming)** consomme le flux Kafka, nettoie les données et en extrait les métadonnées : horodatage de l'événement, type de contributeur (bot, anonyme, compte temporaire, compte enregistré), projet et langue, taille de la modification, géolocalisation.
-3. **Stockage Polyglotte NoSQL (Data Sink) :** deux requêtes de streaming indépendantes écrivent dans :
-   * **Apache Cassandra (Wide-Column) :** Registre historique immuable de tous les événements. Ingestion rapide (Write-Heavy) et haute disponibilité.
-   * **Elasticsearch (Document) :** Vue analytique (les modifications mineures en sont exclues), moteur d'indexation pour la recherche textuelle et spatiale (Read-Heavy).
-4. **Observabilité :** **Kibana** affiche un tableau de bord dynamique, versionné dans Git et importé automatiquement.
+WikiStream Analytics answers one question: *how do you design a highly available distributed system that ingests a continuous, unpredictable, worldwide stream of JSON events, while keeping their history and offering search by text, time and place with near-zero latency?*
 
-### Géolocalisation : une adaptation à la réalité des données
-Le projet prévoyait de géolocaliser les contributeurs à partir de leur adresse IP. Ce n'est plus possible : Wikimedia a remplacé l'adresse IP des contributeurs non connectés par des **comptes temporaires** (`~2026-…`), précisément pour protéger leur vie privée. Sur un échantillon de 1 349 événements du flux réel, aucun ne contenait d'adresse IP.
+## 2. Overview
 
-Le pipeline géolocalise donc le **sujet de la modification** : les articles consacrés à un lieu portent des coordonnées, fournies par l'API MediaWiki (`prop=coordinates`). La carte du tableau de bord répond ainsi à la question « quels endroits du monde sont en train d'être édités ? ». Cette API étant limitée en débit (10 requêtes par minute pour un client non identifié, 200 pour un client dont le `User-Agent` porte un contact), les appels sont centralisés sur le driver Spark, derrière un limiteur de débit et un cache ; un échec de l'API ne fait jamais échouer un micro-batch.
+The platform observes Wikimedia in real time with a **Kappa architecture**. It captures every edit made to Wikipedia and its sister projects through the Wikimedia EventStreams API, enriches it, and distributes it to a polyglot NoSQL storage layer (Cassandra and Elasticsearch). The result is a Kibana dashboard showing activity trends and the location of the edited articles, about five seconds after each edit is made.
 
-## 4. Orchestration et Dimensionnement (Kubernetes)
-L'ensemble de l'infrastructure est défini par le code (IaC) et orchestré sur **Kubernetes (K8s)** : topologie du cluster décrite dans un fichier k3d, ressources Kubernetes décrites avec Kustomize en trois couches (stockages, modèle de données, pipeline), le tout piloté par un `Makefile`. Une seule commande, `make up`, construit la plateforme à partir de rien.
+## 3. Data pipeline
 
-### 4.1. Topologie du cluster
-Le cluster k3d (k3s dans Docker) compte **quatre nœuds** : un nœud de contrôle et trois nœuds de travail, chacun représentant une **zone de disponibilité** (`zone-a`, `zone-b`, `zone-c`).
+1. **Real-time ingestion.** A Python service running in the cluster listens to Wikimedia EventStreams and publishes each JSON event, byte for byte, to **Apache Kafka**. The producer is idempotent and never loses its place: after a disconnection or a restart, it asks Wikimedia to replay the stream from the newest event already in Kafka.
+2. **Stream processing.** **Apache Spark Structured Streaming** consumes the Kafka log, cleans the data and derives its metadata: event time, kind of contributor (bot, anonymous, temporary or registered account), project and language, size of the edit, location.
+3. **Polyglot NoSQL storage.** Two independent streaming queries write to:
+   * **Apache Cassandra (wide-column):** the immutable historical ledger of all events. Fast, write-heavy ingestion and high availability.
+   * **Elasticsearch (document):** the analytical view, without minor edits. Read-heavy indexing engine for full-text and spatial search.
+4. **Observability.** **Kibana** displays a live dashboard that is versioned in Git and imported automatically.
 
-| Nœud | Rôle | Charge |
+### Geolocation: adapting to the data
+
+The project first planned to geolocate contributors from their IP address. That is no longer possible: Wikimedia has replaced the IP address of logged-out editors with **temporary accounts** (`~2026-…`), precisely to protect their privacy. In a sample of 1,349 events from the live stream, none contained an IP address.
+
+The pipeline therefore geolocates the **subject of the edit**: articles about a place carry coordinates, served by the MediaWiki API (`prop=coordinates`). The dashboard map answers the question "which places in the world are being edited?". That API is rate-limited (10 requests per minute for unidentified clients, 200 for clients whose `User-Agent` carries a contact), so the calls are centralised on the Spark driver, behind a rate limiter and a cache. An API failure never fails a micro-batch.
+
+## 4. Orchestration and sizing (Kubernetes)
+
+The whole infrastructure is defined as code and orchestrated on **Kubernetes**: the cluster topology is described in a k3d file, the Kubernetes resources with Kustomize in three layers (stores, data model, pipeline), and everything is driven by a `Makefile`. One command, `make up`, builds the platform from nothing.
+
+### 4.1. Cluster topology
+
+The k3d cluster (k3s in Docker) has **four nodes**: one control-plane node and three workers, each standing for an **availability zone** (`zone-a`, `zone-b`, `zone-c`).
+
+| Node | Role | Workload |
 |---|---|---|
-| `server-0` | plan de contrôle, `tier=platform` | Kibana, driver Spark, producteur |
-| `agent-0` | `tier=data`, `zone-a` | 1 broker Kafka, 1 nœud Cassandra, 1 nœud Elasticsearch |
-| `agent-1` | `tier=data`, `zone-b` | idem |
-| `agent-2` | `tier=data`, `zone-c` | idem |
+| `server-0` | control plane, `tier=platform` | Kibana, Spark driver, producer |
+| `agent-0` | `tier=data`, `zone-a` | 1 Kafka broker, 1 Cassandra node, 1 Elasticsearch node |
+| `agent-1` | `tier=data`, `zone-b` | same |
+| `agent-2` | `tier=data`, `zone-c` | same |
 
-Les exécuteurs Spark sont placés librement par l'ordonnanceur.
+Spark executors are placed freely by the scheduler.
 
-### 4.2. Allocation des ressources (poste Linux, 46 Go de RAM)
+### 4.2. Resource allocation (Linux workstation, 46 GB of RAM)
 
-| Composant | Réplicas | Heap JVM | Demande mémoire | Limite mémoire |
+| Component | Replicas | JVM heap | Memory request | Memory limit |
 |---|---|---|---|---|
-| Kafka (KRaft, broker + contrôleur) | 3 | 768 Mio | 1 Gio | 1,5 Gio |
-| Cassandra | 3 | 1 Gio | 1,5 Gio | 2,5 Gio |
-| Elasticsearch | 3 | 1 Gio | 1,5 Gio | 2,5 Gio |
-| Kibana | 1 | — | 768 Mio | 1,5 Gio |
-| Driver Spark | 1 | 1 Gio | 1,5 Gio | 3 Gio |
-| Exécuteurs Spark | 1 à 3 | 1 Gio (+ 512 Mio) | 1,5 Gio | 1,5 Gio |
-| Producteur | 1 | — | 96 Mio | 256 Mio |
+| Kafka (KRaft, broker + controller) | 3 | 768 MiB | 1 GiB | 1.5 GiB |
+| Cassandra | 3 | 1 GiB | 1.5 GiB | 2.5 GiB |
+| Elasticsearch | 3 | 1 GiB | 1.5 GiB | 2.5 GiB |
+| Kibana | 1 | — | 768 MiB | 1.5 GiB |
+| Spark driver | 1 | 1 GiB | 1.5 GiB | 3 GiB |
+| Spark executors | 1 to 3 | 1 GiB (+ 512 MiB) | 1.5 GiB | 1.5 GiB |
+| Producer | 1 | — | 96 MiB | 256 MiB |
 
-Soit environ 16 Gio demandés au repos, pour 13 à 14 Gio réellement utilisés. Chaque base dispose d'un volume persistant de 10 Gio par nœud.
+That is about 16 GiB requested at rest, for 13 to 14 GiB actually used. Each store has a 10 GiB persistent volume per node.
 
-### 4.3. Résilience et Élasticité
-* **Réplication :** facteur de réplication 3 partout — topic Kafka (`min.insync.replicas=2`), keyspace Cassandra (`NetworkTopologyStrategy`), index Elasticsearch (1 réplica par shard, sur 3 nœuds).
-* **Répartition par zone :** chaque base place exactement un réplica par zone (`topologySpreadConstraints`) et connaît sa zone (`broker.rack` pour Kafka, rack Cassandra, *shard allocation awareness* pour Elasticsearch). La perte d'une zone entière laisse un quorum partout.
-* **Auto-rétablissement :** StatefulSets, sondes de disponibilité, `PodDisruptionBudget` ; le driver Spark reprend depuis ses checkpoints.
-* **Auto-scaling Spark :** allocation dynamique de 1 à 3 exécuteurs, créés à la demande par le driver via l'API Kubernetes.
-* **Limite assumée :** les quatre nœuds sont des conteneurs sur une seule machine physique. Les zones sont donc simulées : elles démontrent le comportement du système face à la perte d'un nœud, pas une protection contre la panne de la machine hôte.
+### 4.3. Resilience and elasticity
 
-## 5. Objectifs Techniques Validés
-* **Théorème CAP :** Démonstration des compromis — Cassandra (AP, cohérence réglable, écritures en `LOCAL_QUORUM`) et Elasticsearch (CP, quorum de nœuds maîtres).
-* **Modélisation NoSQL :** *Query-Driven Modeling* dans Cassandra — une table par motif d'accès (par wiki et par heure, par contributeur, par page).
-* **Streaming :** *Exactly-Once* de bout en bout — producteur idempotent, offsets Kafka checkpointés, sinks idempotents — vérifié par un audit de réconciliation source/destinations.
-* **DevOps :** Gestion de l'état (StatefulSets), cluster et provisionnement entièrement automatisés, tests de résilience scriptés.
+* **Replication:** three copies in Kafka (`min.insync.replicas=2`) and in Cassandra (`NetworkTopologyStrategy`, RF 3); two copies of each Elasticsearch shard (primary and replica), spread over three nodes.
+* **Zone placement:** each store runs exactly one replica per zone (`topologySpreadConstraints`) and knows its zone (`broker.rack` in Kafka, rack in Cassandra, *shard allocation awareness* in Elasticsearch). Losing a whole zone leaves a quorum everywhere.
+* **Self-healing:** StatefulSets, readiness probes, `PodDisruptionBudget`; the Spark driver resumes from its checkpoints.
+* **Spark autoscaling:** dynamic allocation of 1 to 3 executors, created on demand by the driver through the Kubernetes API.
+* **Known limit:** the four nodes are containers on one physical machine. The zones are therefore simulated: they demonstrate how the system behaves when a node is lost, not protection against the failure of the host.
 
-Les choix de conception et les résultats mesurés sont détaillés dans [architecture.md](architecture.md).
+## 5. Technical objectives achieved
+
+* **CAP theorem:** the trade-offs are demonstrated — Cassandra (AP, tunable consistency, `LOCAL_QUORUM` writes) and Elasticsearch (CP, quorum of master nodes).
+* **NoSQL modelling:** query-driven modelling in Cassandra — one table per access pattern (by wiki and hour, by contributor, by page).
+* **Streaming:** end-to-end exactly-once — idempotent producer, checkpointed Kafka offsets, idempotent sinks — verified by an audit that reconciles source and destinations.
+* **DevOps:** state management (StatefulSets), fully automated cluster and provisioning, scripted resilience tests.
+
+Design decisions and measured results are detailed in [architecture.md](architecture.md).
